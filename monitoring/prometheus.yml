@@ -1,0 +1,16 @@
+# monitoring/prometheus.yml
+global:
+  scrape_interval: 15s # 15seonds
+  evaluation_interval: 15s
+
+scrape_configs:
+  # 1. Prometheus monitoring
+  - job_name: 'prometheus'
+    static_configs:
+      - targets: ['localhost:9090']
+
+  # 2. data pipeline monitoring
+  # (use host.docker.internal to access the host machine from within the Docker container)
+  - job_name: 'hr-pro-pipeline'
+    static_configs:
+      - targets: ['host.docker.internal:8000']
