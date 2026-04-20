@@ -4,6 +4,7 @@ import time
 from confluent_kafka import Consumer, KafkaError
 from loguru import logger
 from core.database import get_mongo_client
+from pipeline.storage_mongo import MongoStorage
 
 logger.add("logs/raw_ingestion.log", rotation="10 MB")
 
@@ -20,12 +21,10 @@ class BufferedRawIngestor:
         self.consumer = Consumer(self.conf)
         self.topic = 'probando'
         
-        self.mongo = get_mongo_client()
-        self.db = self.mongo['hr_pro']
-        self.collection = self.db['raw_messages']
+        self.storage = MongoStorage()
         
         self.running = True
-        self.sleep_time = 0.1 
+        self.sleep_time = 1 
 
     def stop(self, sig, frame):
         logger.info("🛑 Shutting down...")
@@ -49,14 +48,14 @@ class BufferedRawIngestor:
 
                 try:
                     raw_content = json.loads(msg.value().decode('utf-8'))
-                    
-                    document = {
-                        "payload": raw_content,
-                        "ingested_at": time.time(),
-                        "offset": msg.offset()
-                    }
 
-                    self.collection.insert_one(document)
+                    self.storage.insert_raw(
+                        raw_content, 
+                        msg.topic(), 
+                        msg.partition(), 
+                        msg.offset()
+                    )
+
                     count += 1
                     
                     # 1 log every 10 messages to avoid log flooding
