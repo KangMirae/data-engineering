@@ -1,3 +1,4 @@
+# pipeline/consumer.py
 import sys
 import os
 import json
@@ -6,23 +7,23 @@ import time
 from confluent_kafka import Consumer, KafkaError
 from loguru import logger
 
-# Aseguramos que el proyecto sea importable
+# import modules from the root of the project
 sys.path.append(os.getcwd())
 
 from core.database import get_mongo_client
-from core.utils import mask_pii_data  # Importamos la utilidad de enmascaramiento
+from core.utils import mask_pii_data  
 from pipeline.storage_mongo import MongoStorage
 
-# --- CONFIGURACIÓN DE LOGURU ESTRUCTURADO ---
-logger.remove()  # Quitamos el log por defecto
+# --- loguru configuration ---
+logger.remove()  # remove default logger to avoid duplicate logs
 
-# 1. Log en consola para desarrollo
+# 1. log for development (console)
 logger.add(sys.stdout, format="<green>{time:HH:mm:ss}</green> | <level>{level}</level> | {message}", level="INFO")
 
-# 2. Log estructurado JSON para el Pipeline
+# 2. structured log for all processed messages (JSON file)
 logger.add("logs/pipeline.json", format="{message}", serialize=True, level="INFO")
 
-# 3. Log específico para Huérfanos (Orphans)
+# 3. log for orphan messages (JSON file with filter)
 logger.add(
     "logs/orphans.json", 
     format="{message}", 
@@ -44,7 +45,6 @@ class BufferedRawIngestor:
         self.consumer = Consumer(self.conf)
         self.topic = 'probando'
         
-        # El cliente de Mongo ya viene con resiliencia desde database.py
         self.storage = MongoStorage()
         
         self.running = True
@@ -70,26 +70,34 @@ class BufferedRawIngestor:
                         continue
 
                 try:
-                    # 1. Cargar datos
+                    # 1. JSON parsing
                     raw_content = json.loads(msg.value().decode('utf-8'))
                     
-                    # 2. Identificar Anclas (Passport / Fullname)
+                    self.storage.insert_raw(
+                        raw_content, 
+                        msg.topic(), 
+                        msg.partition(), 
+                        msg.offset()
+                    )
+
+                    # 2. Anchor extraction
                     passport = raw_content.get("passport")
                     fullname = raw_content.get("fullname")
+                    address = raw_content.get("address")
 
-                    # 3. Orphan Management: Si no hay identidad, al log de huérfanos
-                    if not passport and not fullname:
-                        logger.bind(type="orphan").warning(
-                            "Orphan message detected", 
-                            extra={"payload": mask_pii_data(raw_content)}
-                        )
+                    # 3. Orphan detection (For Pipeline Logic only)
+                    if not passport and not fullname and not address:
+                        logger.bind(
+                            type="orphan",
+                            payload=mask_pii_data(raw_content)
+                        ).warning("Orphan message detected - Stored in Mongo for later review")
                         continue
 
-                    # 4. PII Masking: Enmascarar solo para el LOG
+                    # 4. PII Masking & Logging 
                     masked_payload = mask_pii_data(raw_content)
                     entity_id = masked_payload.get("passport") or masked_payload.get("fullname")
 
-                    # 5. Log estructurado con Correlation ID (entity_id)
+                    # 5. structured logging with masked payload and metadata
                     logger.info(
                         f"Entity processed: {entity_id}", 
                         extra={
@@ -100,7 +108,7 @@ class BufferedRawIngestor:
                         }
                     )
 
-                    # 6. Guardar en Mongo (Dato original, sin enmascarar)
+                    # 6. save raw content to MongoDB with metadata
                     self.storage.insert_raw(
                         raw_content, 
                         msg.topic(), 

@@ -1,30 +1,59 @@
+# core/database.py
 import os
 import time
+import functools
 import psycopg2
 import redis
 from pymongo import MongoClient
+from pymongo.errors import ConfigurationError, OperationFailure
+from psycopg2 import OperationalError as PgOperationalError, DatabaseError
 from loguru import logger
 from dotenv import load_dotenv
 
 load_dotenv()
 
+# --- Singleton instances ---
+_mongo_client = None
+_redis_client = None
+
+# --- Non-retryable exceptions (wrong credentials, config errors) ---
+NON_RETRYABLE = (
+    ConfigurationError,      # MongoDB
+    OperationFailure,        # MongoDB auth failure
+    psycopg2.errors.InvalidPassword,  # PostgreSQL
+)
+
+def _send_alert(func_name: str, error: Exception):
+    """
+    Hook for external alerting (Grafana/Slack).
+    Replace the body with actual integration when ready.
+    """
+    logger.critical(f"🚨 ALERT: {func_name} failed after all retries. Error: {error}")
+    # TODO: requests.post(SLACK_WEBHOOK_URL, json={"text": ...})
+
 def with_retries(func):
-    """Decorator for exponential backoff retries"""
+    """Decorator for exponential backoff retries with non-retryable exception bypass."""
+    @functools.wraps(func)
     def wrapper(*args, **kwargs):
         max_retries = 5
         delay = 2
         for i in range(max_retries):
             try:
                 return func(*args, **kwargs)
+            except NON_RETRYABLE as e:
+                # credentials / config errors → no point retrying
+                logger.critical(f"❌ Non-retryable error in {func.__name__}: {e}")
+                raise
             except Exception as e:
                 if i == max_retries - 1:
-                    logger.critical(f"❌ Final attempt failed for {func.__name__}: {e}")
-                    raise e
+                    _send_alert(func.__name__, e)
+                    raise
                 logger.warning(f"⚠️ {func.__name__} failed. Retrying in {delay}s... ({i+1}/{max_retries})")
                 time.sleep(delay)
                 delay *= 2
     return wrapper
 
+# --- PostgreSQL ---
 @with_retries
 def get_pg_connection():
     conn = psycopg2.connect(
@@ -36,30 +65,40 @@ def get_pg_connection():
     )
     return conn
 
+# --- MongoDB (Singleton) ---
 @with_retries
 def get_mongo_client():
-    # Cargamos las variables del .env
+    global _mongo_client
+    if _mongo_client is not None:
+        return _mongo_client
+
     user = os.getenv("MONGO_USER")
     password = os.getenv("MONGO_PASSWORD")
     host = os.getenv("MONGO_HOST", "localhost")
     port = os.getenv("MONGO_PORT", "27017")
-    
-    # Construimos la URI con seguridad
+
     uri = f"mongodb://{user}:{password}@{host}:{port}/"
     client = MongoClient(uri, serverSelectionTimeoutMS=5000)
-    
-    # Esta línea es la que fallaba: ahora usará 'admin' y 'hrpro_secret'
-    client.admin.command('ping') 
-    return client
+    client.admin.command("ping")
 
+    _mongo_client = client
+    return _mongo_client
+
+# --- Redis (Singleton) ---
 @with_retries
 def get_redis_client():
+    global _redis_client
+    if _redis_client is not None:
+        return _redis_client
+
     r = redis.Redis(
         host=os.getenv("REDIS_HOST", "localhost"),
         port=int(os.getenv("REDIS_PORT", 6379)),
-        password=os.getenv("REDIS_PASSWORD"), # Añadido por seguridad
+        password=os.getenv("REDIS_PASSWORD"),
         decode_responses=True,
         socket_timeout=5
     )
     r.ping()
-    return r
+
+    _redis_client = r
+    return _redis_client
