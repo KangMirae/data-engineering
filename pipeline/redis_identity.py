@@ -38,3 +38,25 @@ class IdentityResolver:
                 if passport := self.redis.get(pass_key):
                     return passport
         return None
+    
+    def get_state(self, passport: str) -> dict:
+        raw = self.redis.get(f"state:{passport}")
+        return json.loads(raw) if raw else {}
+
+    def deep_merge(self, passport: str, new_fields: dict):
+        current = self.get_state(passport)
+        for key, value in new_fields.items():
+            if value is not None and (key not in current or current[key] is None):
+                current[key] = value
+        self.redis.set(f"state:{passport}", json.dumps(current), ex=TTL_SECONDS)
+        return current
+
+    def update_domain_status(self, passport: str, domain: str):
+        key = f"status:{passport}"
+        self.redis.sadd(key, domain)
+        self.redis.expire(key, TTL_SECONDS)
+
+    def is_complete(self, passport: str) -> bool:
+        required = {"personal_data", "location_data", "professional_data", "bank_data", "net_data"}
+        arrived = self.redis.smembers(f"status:{passport}")
+        return required.issubset(arrived)
