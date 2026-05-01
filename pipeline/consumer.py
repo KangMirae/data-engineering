@@ -11,10 +11,15 @@ sys.path.append(os.getcwd())
 
 from core.utils import mask_pii_data
 from pipeline.storage_mongo import MongoStorage
-from pipeline.redis_accumulator import RedisAccumulator  # ← AÑADIR
+from pipeline.redis_accumulator import RedisAccumulator
 
+# --- Loguru configuration ---
 logger.remove()
-logger.add(sys.stdout, format="<green>{time:HH:mm:ss}</green> | <level>{level}</level> | {message}", level="INFO")
+logger.add(
+    sys.stdout,
+    format="<green>{time:HH:mm:ss}</green> | <level>{level}</level> | {message}",
+    level="INFO"
+)
 logger.add("logs/pipeline.json", format="{message}", serialize=True, level="INFO")
 logger.add(
     "logs/orphans.json",
@@ -23,6 +28,7 @@ logger.add(
     level="WARNING",
     filter=lambda record: record["extra"].get("type") == "orphan"
 )
+
 
 class BufferedRawIngestor:
     def __init__(self):
@@ -38,7 +44,7 @@ class BufferedRawIngestor:
         self.topic = 'probando'
 
         self.storage = MongoStorage()
-        self.accumulator = RedisAccumulator()  # ← AÑADIR
+        self.accumulator = RedisAccumulator()
 
         self.running = True
         self.sleep_time = 1
@@ -55,9 +61,11 @@ class BufferedRawIngestor:
             while self.running:
                 msg = self.consumer.poll(timeout=1.0)
 
-                if msg is None: continue
+                if msg is None:
+                    continue
                 if msg.error():
-                    if msg.error().code() == KafkaError._PARTITION_EOF: continue
+                    if msg.error().code() == KafkaError._PARTITION_EOF:
+                        continue
                     else:
                         logger.error(f"Kafka Error: {msg.error()}")
                         continue
@@ -73,26 +81,33 @@ class BufferedRawIngestor:
                         msg.offset()
                     )
 
-                    passport = raw_content.get("passport")
-                    name     = raw_content.get("name")
-                    lastname = raw_content.get("lastname")
-                    address  = raw_content.get("address")
+                    # PASO 2: detectar si hay algún ancla de identidad
+                    passport  = raw_content.get("passport")
+                    name      = raw_content.get("name")
+                    last_name = raw_content.get("last_name")
+                    fullname  = raw_content.get("fullname")
+                    address   = raw_content.get("address")
 
-                    has_identity = passport or (name and lastname) or address
+                    has_identity = passport or fullname or (name and last_name) or address
 
                     if not has_identity:
                         logger.bind(
                             type="orphan",
                             payload=mask_pii_data(raw_content)
                         ).warning("Orphan message detected - no identity anchor found")
-                        continue  # guardado en Mongo, pero no procesamos en Redis
+                        continue
 
                     # PASO 3: acumular en Redis
                     resolved = self.accumulator.process_fragment(raw_content)
 
-                    masked = mask_pii_data(raw_content)
-                    # Usar el passport resuelto directamente si el masking no lo encuentra
-                    entity_id = masked.get("passport") or masked.get("name") or (f"PAS****{resolved[-2:]}" if resolved else None)                    
+                    # PASO 4: logging con PII masking
+                    masked    = mask_pii_data(raw_content)
+                    entity_id = (
+                        masked.get("passport")
+                        or masked.get("name")
+                        or masked.get("fullname")
+                        or (f"PAS****{resolved[-2:]}" if resolved else None)
+                    )
                     status = "✅ resolved" if resolved else "🔶 pending bridge"
 
                     logger.info(
@@ -114,6 +129,7 @@ class BufferedRawIngestor:
         finally:
             self.consumer.close()
             logger.info("👋 Ingestor stopped.")
+
 
 if __name__ == "__main__":
     ingestor = BufferedRawIngestor()

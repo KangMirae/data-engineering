@@ -15,17 +15,18 @@ class IdentityResolver:
         last_name = fragment.get("last_name")
         fullname  = fragment.get("fullname")
         address   = fragment.get("address")
-    
-        # Solo construir fullname si tenemos AMBOS nombre y apellido
-        if name and last_name:
-            fullname = f"{name} {last_name}"
-        # Si solo viene fullname del fragmento (Location/Professional), usarlo tal cual
-        # Si solo viene name sin last_name, NO crear puente (sería inútil)
-    
+
+        # Solo construir fullname si tenemos ambos Y el apellido es completo
+        if name and last_name and not fullname:
+            if len(last_name.strip()) > 3:
+                fullname = f"{name} {last_name}"
+
+        # Puente 1: fullname → passport
         if passport and fullname:
             self.redis.set(f"map:name_to_pass:{fullname}", passport, ex=TTL_SECONDS)
             logger.info(f"🔗 Bridge name→pass: {fullname} → {passport}")
-    
+
+        # Puente 2: address → fullname
         if address and fullname:
             self.redis.set(f"map:addr_to_name:{address}", fullname, ex=TTL_SECONDS)
             logger.info(f"📍 Bridge addr→name: {address} → {fullname}")
@@ -38,10 +39,11 @@ class IdentityResolver:
         # Nivel 2: viene fullname → buscar passport (Location, Professional)
         fullname  = fragment.get("fullname")
         name      = fragment.get("name")
-        last_name = fragment.get("last_name")   # ← corregido
+        last_name = fragment.get("last_name")
 
         if not fullname and name and last_name:
-            fullname = f"{name} {last_name}"
+            if len(last_name.strip()) > 3:
+                fullname = f"{name} {last_name}"
 
         if fullname:
             if p := self.redis.get(f"map:name_to_pass:{fullname}"):
