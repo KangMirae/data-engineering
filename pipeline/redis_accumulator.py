@@ -6,36 +6,26 @@ from pipeline.redis_identity import IdentityResolver
 
 TTL_SECONDS = 1800
 
-# Campos exactos según lo observado en MongoDB
 FIELD_DOMAIN_MAP = {
-    # Personal
-    "name":          "personal_data",
-    "lastname":      "personal_data",
-    "fullname":      "personal_data",
-    "sex":           "personal_data",
-    "telfnumber":    "personal_data",
-    "passport":      "personal_data",
-    "e-mail":        "personal_data",
-    "email":         "personal_data",
-
-    # Location
-    "city":          "location_data",
-    "address":       "location_data",
-
-    # Professional
-    "company":           "professional_data",
-    "company adress":    "professional_data",
-    "company address":   "professional_data",
-    "company telfnumber":"professional_data",
-    "company e-mail":    "professional_data",
-    "job":               "professional_data",
-
-    # Bank
-    "IBAN":    "bank_data",    # ← mayúscula, así viene en Mongo
-    "salary":  "bank_data",
-
-    # Net
-    "IPv4":    "net_data",     # ← mayúscula, así viene en Mongo
+    "name":               "personal_data",
+    "lastname":           "personal_data",
+    "fullname":           "personal_data",
+    "sex":                "personal_data",
+    "telfnumber":         "personal_data",
+    "passport":           "personal_data",
+    "e-mail":             "personal_data",
+    "email":              "personal_data",
+    "city":               "location_data",
+    "address":            "location_data",
+    "company":            "professional_data",
+    "company adress":     "professional_data",
+    "company address":    "professional_data",
+    "company telfnumber": "professional_data",
+    "company e-mail":     "professional_data",
+    "job":                "professional_data",
+    "IBAN":               "bank_data",
+    "salary":             "bank_data",
+    "IPv4":               "net_data",
 }
 
 class RedisAccumulator:
@@ -52,38 +42,94 @@ class RedisAccumulator:
             buckets[domain][field] = value
         return buckets
 
-    def process_fragment(self, fragment: dict):
-        # 1. Registrar puentes
-        self.resolver.register_identity_bridges(fragment)
+    def _save_pending_fragment(self, fragment: dict):
+        """
+        Guarda fragmentos sin identidad resuelta para reintentarlos
+        cuando llegue el puente que falta.
+        Usa una lista en Redis: pending:addr:{address}
+        """
+        address = fragment.get("address")
+        if address:
+            key = f"pending:addr:{address}"
+            # Añadir a una lista de pendientes para esta dirección
+            self.redis.rpush(key, json.dumps(fragment))
+            self.redis.expire(key, TTL_SECONDS)
+            logger.debug(f"💾 Saved pending fragment for address: {address}")
 
-        # 2. Resolver identidad
-        passport = self.resolver.resolve_passport(fragment)
-        if not passport:
-            return None
+    def _retry_pending_fragments(self, address: str):
+        """
+        Cuando se crea un puente addr→name, reintenta todos los fragmentos
+        pendientes que tenían esa dirección.
+        """
+        key = f"pending:addr:{address}"
+        pending = self.redis.lrange(key, 0, -1)
 
-        # 3. Deep merge del fragmento completo
+        if not pending:
+            return
+
+        logger.info(f"🔁 Retrying {len(pending)} pending fragments for address: {address}")
+
+        for raw in pending:
+            fragment = json.loads(raw)
+            passport = self.resolver.resolve_passport(fragment)
+            if passport:
+                self._accumulate(passport, fragment)
+                logger.info(f"✅ Pending fragment resolved → passport={passport}")
+
+        # Limpiar la lista de pendientes ya procesados
+        self.redis.delete(key)
+
+    def _accumulate(self, passport: str, fragment: dict):
+        """Lógica central de acumulación en Redis."""
+        # Deep merge del estado plano
         self.resolver.deep_merge(passport, fragment)
 
-        # 4. Guardar clasificación por dominios
+        # Guardar clasificación por dominios
         classified = self.classify_fragment(fragment)
         domain_key = f"domains:{passport}"
         raw = self.redis.get(domain_key)
         existing = json.loads(raw) if raw else {}
+
         for domain, fields in classified.items():
             if domain not in existing:
                 existing[domain] = {}
             existing[domain].update(fields)
+
         self.redis.set(domain_key, json.dumps(existing), ex=TTL_SECONDS)
 
-        # 5. Marcar dominios
+        # Marcar dominios
         for field in fragment.keys():
             if domain := FIELD_DOMAIN_MAP.get(field):
                 self.resolver.update_domain_status(passport, domain)
 
         logger.info(
-            f"📦 passport={passport} | dominios={self.resolver.get_domain_status(passport)} | "
+            f"📦 passport={passport} | "
+            f"dominios={self.resolver.get_domain_status(passport)} | "
             f"completo={self.resolver.is_complete(passport)}"
         )
+
+    def process_fragment(self, fragment: dict):
+        # 1. Registrar puentes
+        address_before_bridge = fragment.get("address")
+        self.resolver.register_identity_bridges(fragment)
+
+        # Si se acaba de crear un puente addr→name, reintentar pendientes
+        if address_before_bridge:
+            name = fragment.get("name")
+            lastname = fragment.get("lastname")
+            if name and lastname:
+                self._retry_pending_fragments(address_before_bridge)
+
+        # 2. Resolver identidad
+        passport = self.resolver.resolve_passport(fragment)
+
+        if not passport:
+            # Guardar como pendiente si tiene address (puede resolverse luego)
+            self._save_pending_fragment(fragment)
+            return None
+
+        # 3. Acumular
+        self._accumulate(passport, fragment)
 
         return passport
 
