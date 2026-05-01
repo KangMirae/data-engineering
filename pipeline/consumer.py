@@ -91,7 +91,8 @@ class BufferedRawIngestor:
                     resolved = self.accumulator.process_fragment(raw_content)
 
                     masked = mask_pii_data(raw_content)
-                    entity_id = masked.get("passport") or masked.get("name")
+                    # Usar el passport resuelto directamente si el masking no lo encuentra
+                    entity_id = masked.get("passport") or masked.get("name") or (f"PAS****{resolved[-2:]}" if resolved else None)                    
                     status = "✅ resolved" if resolved else "🔶 pending bridge"
 
                     logger.info(

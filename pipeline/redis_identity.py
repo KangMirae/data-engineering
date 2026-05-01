@@ -10,24 +10,22 @@ class IdentityResolver:
         self.redis = get_redis_client()
 
     def register_identity_bridges(self, fragment: dict):
-        passport = fragment.get("passport")
-        name     = fragment.get("name")
-        last_name = fragment.get("last_name")   # ← corregido: last_name con guión bajo
+        passport  = fragment.get("passport")
+        name      = fragment.get("name")
+        last_name = fragment.get("last_name")
         fullname  = fragment.get("fullname")
         address   = fragment.get("address")
-
-        # Construir fullname desde name + last_name si no viene fullname directo
-        if name and last_name and not fullname:
+    
+        # Solo construir fullname si tenemos AMBOS nombre y apellido
+        if name and last_name:
             fullname = f"{name} {last_name}"
-
-        # Puente 1: fullname → passport
-        # Se activa cuando llega Personal (trae name + last_name + passport)
+        # Si solo viene fullname del fragmento (Location/Professional), usarlo tal cual
+        # Si solo viene name sin last_name, NO crear puente (sería inútil)
+    
         if passport and fullname:
             self.redis.set(f"map:name_to_pass:{fullname}", passport, ex=TTL_SECONDS)
             logger.info(f"🔗 Bridge name→pass: {fullname} → {passport}")
-
-        # Puente 2: address → fullname
-        # Se activa cuando llega Location (trae fullname + address)
+    
         if address and fullname:
             self.redis.set(f"map:addr_to_name:{address}", fullname, ex=TTL_SECONDS)
             logger.info(f"📍 Bridge addr→name: {address} → {fullname}")
