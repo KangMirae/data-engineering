@@ -12,36 +12,44 @@ class IdentityResolver:
     def register_identity_bridges(self, fragment: dict):
         passport = fragment.get("passport")
         name     = fragment.get("name")
-        lastname = fragment.get("lastname")
-        fullname = fragment.get("fullname")
-        address  = fragment.get("address")
+        last_name = fragment.get("last_name")   # ← corregido: last_name con guión bajo
+        fullname  = fragment.get("fullname")
+        address   = fragment.get("address")
 
-        if name and lastname and not fullname:
-            fullname = f"{name} {lastname}"
+        # Construir fullname desde name + last_name si no viene fullname directo
+        if name and last_name and not fullname:
+            fullname = f"{name} {last_name}"
 
+        # Puente 1: fullname → passport
+        # Se activa cuando llega Personal (trae name + last_name + passport)
         if passport and fullname:
             self.redis.set(f"map:name_to_pass:{fullname}", passport, ex=TTL_SECONDS)
-            logger.info(f"🔗 Bridge: {fullname} -> {passport}")
+            logger.info(f"🔗 Bridge name→pass: {fullname} → {passport}")
 
+        # Puente 2: address → fullname
+        # Se activa cuando llega Location (trae fullname + address)
         if address and fullname:
             self.redis.set(f"map:addr_to_name:{address}", fullname, ex=TTL_SECONDS)
-            logger.info(f"📍 Bridge: {address} -> {fullname}")
+            logger.info(f"📍 Bridge addr→name: {address} → {fullname}")
 
     def resolve_passport(self, fragment: dict) -> str | None:
-        # Nivel 1: viene passport directo
+        # Nivel 1: viene passport directo (Personal, Bank)
         if p := fragment.get("passport"):
             return p
 
-        # Nivel 2: viene nombre → buscar passport
-        name     = fragment.get("name")
-        lastname = fragment.get("lastname")
-        fullname = fragment.get("fullname") or (f"{name} {lastname}" if name and lastname else None)
+        # Nivel 2: viene fullname → buscar passport (Location, Professional)
+        fullname  = fragment.get("fullname")
+        name      = fragment.get("name")
+        last_name = fragment.get("last_name")   # ← corregido
+
+        if not fullname and name and last_name:
+            fullname = f"{name} {last_name}"
 
         if fullname:
             if p := self.redis.get(f"map:name_to_pass:{fullname}"):
                 return p
 
-        # Nivel 3: viene address → nombre → passport
+        # Nivel 3: viene solo address → fullname → passport (Net Data)
         if addr := fragment.get("address"):
             if fn := self.redis.get(f"map:addr_to_name:{addr}"):
                 if p := self.redis.get(f"map:name_to_pass:{fn}"):
