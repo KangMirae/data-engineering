@@ -72,22 +72,25 @@ class BankData(BaseModel):
     @field_validator("salary", mode="before")
     @classmethod
     def clean_salary(cls, v):
-        """
-        Converts salary strings to float.
-        Handles: '50000€', '148907﷼', '$ 75,000', '65.000,00'
-        """
         if v is None:
             return None
         if isinstance(v, (int, float)):
             return float(v)
         if isinstance(v, str):
-            # Remove all non-numeric chars except dot and comma
             cleaned = re.sub(r"[^\d.,]", "", v)
-            # Handle European format: 65.000,00 → 65000.00
+            
+            # Formato europeo: 65.000,00 (punto=miles, coma=decimal)
             if "," in cleaned and "." in cleaned:
                 cleaned = cleaned.replace(".", "").replace(",", ".")
-            elif "," in cleaned:
-                cleaned = cleaned.replace(",", ".")
+            # Formato americano: 75,000 (coma=miles, sin decimal)
+            # Detectar: coma existe, no hay punto, y hay exactamente 3 dígitos tras la coma
+            elif "," in cleaned and "." not in cleaned:
+                parts = cleaned.split(",")
+                if len(parts) == 2 and len(parts[1]) == 3:
+                    cleaned = cleaned.replace(",", "")  # es separador de miles
+                else:
+                    cleaned = cleaned.replace(",", ".")  # es separador decimal
+            
             try:
                 return float(cleaned)
             except ValueError:
