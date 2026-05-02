@@ -69,13 +69,21 @@ class RedisAccumulator:
         if not pending:
             return
         logger.info(f"🔁 Retrying {len(pending)} pending for address: {address}")
+        self.redis.delete(key)  # limpiar antes de procesar
         for raw in pending:
             fragment = json.loads(raw)
             passport = self.resolver.resolve_passport(fragment)
             if passport:
                 self._accumulate(passport, fragment)
                 logger.info(f"✅ Pending resolved → passport={passport}")
-        self.redis.delete(key)
+            else:
+                # FIX: si aún no hay puente name→pass, re-encolar por nombre
+                fullname = self.redis.get(f"map:addr_to_name:{address}")
+                if fullname:
+                    key_name = f"pending:name:{fullname}"
+                    self.redis.rpush(key_name, raw)
+                    self.redis.expire(key_name, TTL_SECONDS)
+                    logger.debug(f"💾 Re-queued as name-pending: {fullname}")
 
     # ------------------------------------------------------------------ #
     # PENDING POR NOMBRE (Professional/Location sin puente aún)           #
