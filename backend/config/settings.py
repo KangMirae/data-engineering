@@ -49,6 +49,8 @@ INSTALLED_APPS = [
     "django.contrib.messages",
     "django.contrib.staticfiles",
     'hr_system',
+    # My apps
+    'core',
 ]
 
 MIDDLEWARE = [

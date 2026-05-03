@@ -1,4 +1,3 @@
-# pipeline/consumer.py
 import sys
 import os
 import json
@@ -11,6 +10,7 @@ sys.path.append(os.getcwd())
 
 from core.utils import mask_pii_data
 from pipeline.storage_mongo import MongoStorage
+from pipeline.storage_sql import SQLStorage
 from pipeline.redis_accumulator import RedisAccumulator
 
 # --- Loguru configuration ---
@@ -44,6 +44,7 @@ class BufferedRawIngestor:
         self.topic = 'probando'
 
         self.storage = MongoStorage()
+        self.sql_storage = SQLStorage()
         self.accumulator = RedisAccumulator()
 
         self.running = True
@@ -73,7 +74,7 @@ class BufferedRawIngestor:
                 try:
                     raw_content = json.loads(msg.value().decode('utf-8'))
 
-                    # PASO 1: guardar raw en MongoDB siempre
+                    # STEP 1: Always save raw data in MongoDB
                     self.storage.insert_raw(
                         raw_content,
                         msg.topic(),
@@ -81,7 +82,7 @@ class BufferedRawIngestor:
                         msg.offset()
                     )
 
-                    # PASO 2: detectar si hay algún ancla de identidad
+                    # STEP 2: Identity anchor detection
                     passport  = raw_content.get("passport")
                     name      = raw_content.get("name")
                     last_name = raw_content.get("last_name")
@@ -97,10 +98,15 @@ class BufferedRawIngestor:
                         ).warning("Orphan message detected - no identity anchor found")
                         continue
 
-                    # PASO 3: acumular en Redis
+                    # STEP 3: Accumulate fragments in Redis
                     resolved = self.accumulator.process_fragment(raw_content)
 
-                    # PASO 4: logging con PII masking
+                    # STEP 4: Persist the hybrid state in PostgreSQL if identity is resolved
+                    if resolved:
+                        full_state = self.accumulator.get_serialized_state(resolved)
+                        self.sql_storage.save_entity_state(full_state)
+
+                    # STEP 5: Logging with PII masking
                     masked    = mask_pii_data(raw_content)
                     entity_id = (
                         masked.get("passport")
