@@ -1,64 +1,89 @@
 # pipeline/redis_identity.py
+"""
+Redis identity bridges and per-passport JSON state (not a source of truth — Postgres is).
+
+Implements exact-match bridge keys only (no fuzzy matching), supporting the chain:
+passport ↔ fullname ↔ address as required by project principles.
+"""
+from __future__ import annotations
+
 import json
 from loguru import logger
-from core.database import get_redis_client
 
+from core.database import get_redis_client
+from core.utils import normalize_address, normalize_fullname, normalize_passport
+
+# Same TTL policy as ``redis_accumulator`` (30-minute staging window).
 TTL_SECONDS = 1800
 
+
 class IdentityResolver:
+    """
+    Maintains Redis keys:
+
+    - ``fullname:{normalized}`` → normalized passport string
+    - ``address:{normalized_address}`` → normalized fullname string (bridge step before passport)
+    - ``passport:{np}:state`` → merged scalar fields for hot assembly
+
+    Values are plain strings or JSON; callers must normalize via ``core.utils`` helpers.
+    """
+
     def __init__(self):
         self.redis = get_redis_client()
 
     def register_identity_bridges(self, fragment: dict):
-        passport  = fragment.get("passport")
-        name      = fragment.get("name")
+        passport = fragment.get("passport")
+        name = fragment.get("name")
         last_name = fragment.get("last_name")
-        fullname  = fragment.get("fullname")
-        address   = fragment.get("address")
+        fullname = fragment.get("fullname")
+        address = fragment.get("address")
 
-        # Solo construir fullname si tenemos ambos Y el apellido es completo
         if name and last_name and not fullname:
-            if len(last_name.strip()) > 3:
+            if len(str(last_name).strip()) > 3:
                 fullname = f"{name} {last_name}"
 
-        # Puente 1: fullname → passport
-        if passport and fullname:
-            self.redis.set(f"map:name_to_pass:{fullname}", passport, ex=TTL_SECONDS)
-            logger.info(f"🔗 Bridge name→pass: {fullname} → {passport}")
+        np = normalize_passport(passport) if passport else None
+        nf = normalize_fullname(fullname) if fullname else None
+        na = normalize_address(address) if address else None
 
-        # Puente 2: address → fullname
-        if address and fullname:
-            self.redis.set(f"map:addr_to_name:{address}", fullname, ex=TTL_SECONDS)
-            logger.info(f"📍 Bridge addr→name: {address} → {fullname}")
+        if np and nf:
+            self.redis.set(f"fullname:{nf}", np, ex=TTL_SECONDS)
+            logger.debug("Registered Redis bridge fullname→passport")
+
+        if na and nf:
+            self.redis.set(f"address:{na}", nf, ex=TTL_SECONDS)
+            logger.debug("Registered Redis bridge address→fullname")
 
     def resolve_passport(self, fragment: dict) -> str | None:
-        # Nivel 1: viene passport directo (Personal, Bank)
-        if p := fragment.get("passport"):
-            return p
+        if raw_p := fragment.get("passport"):
+            np = normalize_passport(str(raw_p))
+            if np:
+                return np
 
-        # Nivel 2: viene fullname → buscar passport (Location, Professional)
-        fullname  = fragment.get("fullname")
-        name      = fragment.get("name")
+        fullname = fragment.get("fullname")
+        name = fragment.get("name")
         last_name = fragment.get("last_name")
 
         if not fullname and name and last_name:
-            if len(last_name.strip()) > 3:
+            if len(str(last_name).strip()) > 3:
                 fullname = f"{name} {last_name}"
 
         if fullname:
-            if p := self.redis.get(f"map:name_to_pass:{fullname}"):
+            nf = normalize_fullname(fullname)
+            if nf and (p := self.redis.get(f"fullname:{nf}")):
                 return p
 
-        # Nivel 3: viene solo address → fullname → passport (Net Data)
         if addr := fragment.get("address"):
-            if fn := self.redis.get(f"map:addr_to_name:{addr}"):
-                if p := self.redis.get(f"map:name_to_pass:{fn}"):
+            na = normalize_address(str(addr))
+            if na and (fn := self.redis.get(f"address:{na}")):
+                if p := self.redis.get(f"fullname:{fn}"):
                     return p
 
         return None
 
     def deep_merge(self, passport: str, new_fields: dict):
-        key = f"state:{passport}"
+        np = normalize_passport(passport) or passport
+        key = f"passport:{np}:state"
         raw = self.redis.get(key)
         current = json.loads(raw) if raw else {}
         for k, v in new_fields.items():
@@ -68,17 +93,26 @@ class IdentityResolver:
         return current
 
     def get_state(self, passport: str) -> dict:
-        raw = self.redis.get(f"state:{passport}")
+        np = normalize_passport(passport) or passport
+        raw = self.redis.get(f"passport:{np}:state")
         return json.loads(raw) if raw else {}
 
     def update_domain_status(self, passport: str, domain: str):
-        key = f"status:{passport}"
+        np = normalize_passport(passport) or passport
+        key = f"passport:{np}:status"
         self.redis.sadd(key, domain)
         self.redis.expire(key, TTL_SECONDS)
 
     def get_domain_status(self, passport: str) -> set:
-        return self.redis.smembers(f"status:{passport}")
+        np = normalize_passport(passport) or passport
+        return self.redis.smembers(f"passport:{np}:status")
 
     def is_complete(self, passport: str) -> bool:
-        required = {"personal_data", "location_data", "professional_data", "bank_data", "net_data"}
+        required = {
+            "personal_data",
+            "location_data",
+            "professional_data",
+            "bank_data",
+            "net_data",
+        }
         return required.issubset(self.get_domain_status(passport))

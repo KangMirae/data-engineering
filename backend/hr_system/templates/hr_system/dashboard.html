@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>HR Insights — Dashboard</title>
+  <style>
+    :root {
+      --bg: #0f1419;
+      --panel: #1a2332;
+      --text: #e8eef5;
+      --muted: #8b9cb3;
+      --accent: #3d8bfd;
+      --warn: #f5a524;
+      --ok: #17c964;
+      --border: #2d3a4d;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg); color: var(--text); line-height: 1.5;
+    }
+    header {
+      background: var(--panel); border-bottom: 1px solid var(--border);
+      padding: 1rem 1.5rem; display: flex; flex-wrap: wrap; align-items: center; gap: 1rem;
+      justify-content: space-between;
+    }
+    header h1 { margin: 0; font-size: 1.25rem; font-weight: 600; }
+    nav a {
+      color: var(--accent); text-decoration: none; margin-right: 1rem;
+      font-size: 0.9rem;
+    }
+    nav a:hover { text-decoration: underline; }
+    main { padding: 1.5rem; max-width: 1200px; margin: 0 auto; }
+    .stats { display: flex; gap: 1rem; flex-wrap: wrap; margin-bottom: 1.5rem; }
+    .stat {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
+      padding: 1rem 1.25rem; min-width: 140px;
+    }
+    .stat span { display: block; color: var(--muted); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.04em; }
+    .stat strong { font-size: 1.5rem; font-weight: 600; }
+    .pill {
+      display: inline-block; padding: 0.15rem 0.5rem; border-radius: 999px; font-size: 0.75rem;
+      background: #2d3a4d; color: var(--muted);
+    }
+    .pill.warn { background: rgba(245, 165, 36, 0.15); color: var(--warn); }
+    .pill.ok { background: rgba(23, 201, 100, 0.15); color: var(--ok); }
+    table {
+      width: 100%; border-collapse: collapse; background: var(--panel);
+      border-radius: 8px; overflow: hidden; border: 1px solid var(--border);
+    }
+    th, td { padding: 0.65rem 0.85rem; text-align: left; border-bottom: 1px solid var(--border); font-size: 0.875rem; }
+    th { color: var(--muted); font-weight: 500; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.03em; }
+    tr:last-child td { border-bottom: none; }
+    tr:hover td { background: rgba(61, 139, 253, 0.06); }
+    .mono { font-family: ui-monospace, monospace; font-size: 0.8rem; }
+    footer { padding: 2rem 1.5rem; color: var(--muted); font-size: 0.8rem; text-align: center; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>HR Insights</h1>
+    <nav>
+      <a href="/api/v1/employees/">API — Employees</a>
+      <a href="/api/v1/conflicts/">API — Conflicts</a>
+      <a href="/admin/">Django Admin</a>
+    </nav>
+  </header>
+  <main>
+    <p style="color: var(--muted); margin-top: 0;">Unified processed employees (masked fields). Log in to see this page.</p>
+    <div class="stats">
+      <div class="stat"><span>Rows shown</span><strong>{{ employee_count }}</strong></div>
+      <div class="stat"><span>Pending conflicts (in view)</span><strong>{{ pending_conflicts }}</strong></div>
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th>ID</th>
+          <th>Passport</th>
+          <th>Name</th>
+          <th>Conflicts</th>
+          <th>Updated</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for e in employees %}
+        <tr>
+          <td class="mono">{{ e.id }}</td>
+          <td class="mono">{{ e.passport_masked }}</td>
+          <td>{{ e.fullname_masked|default:"—" }}</td>
+          <td>
+            {% if e.has_pending_conflicts %}
+              <span class="pill warn">pending</span>
+            {% else %}
+              <span class="pill ok">clear</span>
+            {% endif %}
+          </td>
+          <td class="mono">{{ e.updated_at|default:"—" }}</td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="5" style="color: var(--muted);">No employees yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </main>
+  <footer>PII is masked per DataProcessingPrinciples. Full JSON via REST API (authenticated).</footer>
+</body>
+</html>

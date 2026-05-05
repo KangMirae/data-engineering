@@ -1,6 +1,7 @@
-def main():
-    print("Hello from data-engineer-1-consumer!")
+"""Project CLI / entry: delegates to the continuous pipeline (issue #14)."""
+
+from pipeline.main import main
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

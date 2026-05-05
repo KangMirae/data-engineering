@@ -42,15 +42,19 @@ ALLOWED_HOSTS = ['*']
 # Application definition
 
 INSTALLED_APPS = [
+    "unfold",
+    "unfold.contrib.filters",
+    "django_jsonform",
     "django.contrib.admin",
     "django.contrib.auth",
     "django.contrib.contenttypes",
     "django.contrib.sessions",
     "django.contrib.messages",
     "django.contrib.staticfiles",
-    'hr_system',
-    # My apps
-    'core',
+    "rest_framework",
+    "django_filters",
+    "hr_system",
+    "core",
 ]
 
 MIDDLEWARE = [
@@ -126,3 +130,49 @@ USE_TZ = True
 # https://docs.djangoproject.com/en/6.0/howto/static-files/
 
 STATIC_URL = "static/"
+
+LOGIN_URL = "/admin/login/"
+LOGIN_REDIRECT_URL = "/"
+
+REST_FRAMEWORK = {
+    "DEFAULT_PERMISSION_CLASSES": ["hr_system.permissions.IsHrViewer"],
+    "DEFAULT_AUTHENTICATION_CLASSES": [
+        "rest_framework.authentication.SessionAuthentication",
+        "rest_framework.authentication.BasicAuthentication",
+    ],
+    "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
+    "PAGE_SIZE": 25,
+    "DEFAULT_RENDERER_CLASSES": [
+        "rest_framework.renderers.JSONRenderer",
+        "rest_framework.renderers.BrowsableAPIRenderer",
+    ],
+}
+
+UNFOLD = {
+    "SITE_TITLE": "HR Insights",
+    "SITE_HEADER": "HR Insights",
+    "SITE_SYMBOL": "groups",
+    "SHOW_HISTORY": True,
+    "SIDEBAR": {
+        "show_search": True,
+        "show_all_applications": True,
+        "navigation": [
+            {
+                "title": "HR",
+                "separator": True,
+                "items": [
+                    {
+                        "title": "Employees",
+                        "icon": "badge",
+                        "link": "/admin/hr_system/employee/",
+                    },
+                    {
+                        "title": "Data conflicts",
+                        "icon": "warning",
+                        "link": "/admin/hr_system/dataconflict/",
+                    },
+                ],
+            },
+        ],
+    },
+}

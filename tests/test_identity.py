@@ -1,5 +1,7 @@
 # tests/test_identity.py
 import pytest
+
+from core.utils import normalize_address, normalize_fullname, normalize_passport
 from pipeline.redis_identity import IdentityResolver
 
 
@@ -7,33 +9,33 @@ class TestBridgeCreation:
 
     def test_name_to_pass_bridge_created(self, patch_redis):
         resolver = IdentityResolver()
-        resolver.register_identity_bridges({
-            "name": "Ana", "last_name": "García", "passport": "AB123456"
-        })
-        result = patch_redis.get("map:name_to_pass:Ana García")
-        assert result == "AB123456"
+        resolver.register_identity_bridges(
+            {"name": "Ana", "last_name": "García", "passport": "AB123456"}
+        )
+        nf = normalize_fullname("Ana García")
+        assert patch_redis.get(f"fullname:{nf}") == normalize_passport("AB123456")
 
     def test_addr_to_name_bridge_created(self, patch_redis):
         resolver = IdentityResolver()
-        resolver.register_identity_bridges({
-            "fullname": "Ana García", "address": "Calle Mayor 1"
-        })
-        result = patch_redis.get("map:addr_to_name:Calle Mayor 1")
-        assert result == "Ana García"
+        resolver.register_identity_bridges(
+            {"fullname": "Ana García", "address": "Calle Mayor 1"}
+        )
+        na = normalize_address("Calle Mayor 1")
+        nf = normalize_fullname("Ana García")
+        assert patch_redis.get(f"address:{na}") == nf
 
     def test_no_bridge_when_last_name_too_short(self, patch_redis):
-        """'Diogo do' should NOT create a bridge — last_name too short."""
         resolver = IdentityResolver()
-        resolver.register_identity_bridges({
-            "name": "Diogo", "last_name": "do", "passport": "XY999"
-        })
-        keys = patch_redis.keys("map:name_to_pass:*")
+        resolver.register_identity_bridges(
+            {"name": "Diogo", "last_name": "do", "passport": "XY999"}
+        )
+        keys = patch_redis.keys("fullname:*")
         assert len(keys) == 0
 
     def test_no_bridge_without_passport(self, patch_redis):
         resolver = IdentityResolver()
         resolver.register_identity_bridges({"name": "Ana", "last_name": "García"})
-        keys = patch_redis.keys("map:name_to_pass:*")
+        keys = patch_redis.keys("fullname:*")
         assert len(keys) == 0
 
 
@@ -42,20 +44,24 @@ class TestPassportResolution:
     def test_resolve_direct_passport(self, patch_redis):
         resolver = IdentityResolver()
         result = resolver.resolve_passport({"passport": "AB123456", "IBAN": "ES123"})
-        assert result == "AB123456"
+        assert result == normalize_passport("AB123456")
 
     def test_resolve_via_fullname_bridge(self, patch_redis):
         resolver = IdentityResolver()
-        patch_redis.set("map:name_to_pass:Ana García", "AB123456")
+        nf = normalize_fullname("Ana García")
+        patch_redis.set(f"fullname:{nf}", "AB123456")
         result = resolver.resolve_passport({"fullname": "Ana García", "city": "Madrid"})
         assert result == "AB123456"
 
     def test_resolve_via_double_chain(self, patch_redis):
-        """Net Data: address → fullname → passport (double bridge)."""
         resolver = IdentityResolver()
-        patch_redis.set("map:addr_to_name:Calle Mayor 1", "Ana García")
-        patch_redis.set("map:name_to_pass:Ana García", "AB123456")
-        result = resolver.resolve_passport({"address": "Calle Mayor 1", "IPv4": "1.2.3.4"})
+        na = normalize_address("Calle Mayor 1")
+        nf = normalize_fullname("Ana García")
+        patch_redis.set(f"address:{na}", nf)
+        patch_redis.set(f"fullname:{nf}", "AB123456")
+        result = resolver.resolve_passport(
+            {"address": "Calle Mayor 1", "IPv4": "1.2.3.4"}
+        )
         assert result == "AB123456"
 
     def test_resolve_returns_none_when_no_anchor(self, patch_redis):
@@ -64,7 +70,6 @@ class TestPassportResolution:
         assert result is None
 
     def test_resolve_returns_none_when_bridge_missing(self, patch_redis):
-        """fullname present but no bridge in Redis yet."""
         resolver = IdentityResolver()
         result = resolver.resolve_passport({"fullname": "Unknown Person", "city": "X"})
         assert result is None
@@ -84,14 +89,14 @@ class TestDeepMerge:
         resolver.deep_merge("AB123", {"salary": 50000})
         resolver.deep_merge("AB123", {"salary": 99999})
         state = resolver.get_state("AB123")
-        assert state["salary"] == 50000   # original preserved
+        assert state["salary"] == 50000
 
     def test_merge_fills_null_with_new_value(self, patch_redis):
         resolver = IdentityResolver()
         resolver.deep_merge("AB123", {"name": "Ana", "city": None})
         resolver.deep_merge("AB123", {"city": "Madrid"})
         state = resolver.get_state("AB123")
-        assert state["city"] == "Madrid"  # null filled
+        assert state["city"] == "Madrid"
 
 
 class TestDomainStatus:
@@ -112,7 +117,12 @@ class TestDomainStatus:
 
     def test_is_complete_true_with_all_domains(self, patch_redis):
         resolver = IdentityResolver()
-        for domain in ["personal_data", "bank_data", "location_data",
-                       "professional_data", "net_data"]:
+        for domain in [
+            "personal_data",
+            "bank_data",
+            "location_data",
+            "professional_data",
+            "net_data",
+        ]:
             resolver.update_domain_status("AB123", domain)
         assert resolver.is_complete("AB123") is True

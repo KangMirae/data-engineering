@@ -1,54 +1,175 @@
+# backend/hr_system/admin.py
+"""
+Django Admin registration for HR models (django-unfold, JSONForm for JSONField buckets).
+
+Business rules: passport must remain stable; JSON edits use the same Pydantic validation as the pipeline
+(see ``EmployeeAdminForm``).
+"""
 from django.contrib import admin
-from .models import Employee
+from django.db import models
+from django.db.models.fields import CharField
+from django.db.models.fields.json import KeyTextTransform
+from django.db.models.functions import Coalesce
+from django.utils.translation import gettext_lazy as _
+from django_jsonform.widgets import JSONFormWidget
+from unfold.admin import ModelAdmin
+
+from .forms import EmployeeAdminForm
+from . import json_schemas as hr_json_schemas
+from .models import DataConflict, Employee
+
 
 @admin.register(Employee)
-class EmployeeAdmin(admin.ModelAdmin):
-    # Columns to display in the main list view
-    list_display = ('masked_passport', 'get_fullname', 'get_city', 'is_complete_icon')
-    
-    # Detail view organization using Fieldsets
+class EmployeeAdmin(ModelAdmin):
+    form = EmployeeAdminForm
+
+    list_display = (
+        "col_passport",
+        "display_fullname",
+        "get_email",
+        "get_city",
+        "get_job",
+        "get_company",
+        "is_complete_icon",
+        "has_pending_conflicts",
+        "updated_at",
+    )
+    list_display_links = ("col_passport", "display_fullname")
+    list_filter = (
+        "has_pending_conflicts",
+        ("updated_at", admin.DateFieldListFilter),
+    )
+    search_fields = ("fullname", "passport", "id")
+    ordering = ("-updated_at",)
+
     fieldsets = (
-        ('Identity & Security', {
-            'fields': ('passport',),
-            'description': 'Sensitive identity data is automatically masked in public views.'
-        }),
-        ('Core Domains (JSONB Data)', {
-            # Verified field names according to project requirements
-            'fields': ('personal_data', 'location_data', 'professional_data', 'bank_data', 'net_data'),
-            'classes': ('collapse',), # Makes the section collapsible
-        }),
+        (
+            _("Identity"),
+            {
+                "fields": (
+                    "passport",
+                    "fullname",
+                    "has_pending_conflicts",
+                    "created_at",
+                    "updated_at",
+                ),
+            },
+        ),
+        (_("Personal"), {"fields": ("personal_data",), "classes": ("wide",)}),
+        (_("Location"), {"fields": ("location_data",), "classes": ("wide",)}),
+        (_("Professional"), {"fields": ("professional_data",), "classes": ("wide",)}),
+        (_("Bank"), {"fields": ("bank_data",), "classes": ("wide",)}),
+        (_("Net"), {"fields": ("net_data",), "classes": ("wide",)}),
+        (
+            _("Unmapped"),
+            {"fields": ("unmapped_data",), "classes": ("collapse", "wide")},
+        ),
+        (
+            _("Provenance"),
+            {"fields": ("source_ids", "source_timestamps"), "classes": ("collapse", "wide")},
+        ),
     )
 
-    @admin.display(description='Passport')
-    def masked_passport(self, obj):
-        """Returns the masked version of the passport"""
-        if obj.passport:
-            return f"{obj.passport[:3]}****"
-        return "-----"
+    def get_readonly_fields(self, request, obj=None):
+        ro = ("created_at", "updated_at")
+        if obj is not None:
+            return ("passport",) + ro
+        return ro
 
-    @admin.display(description='Full Name')
-    def get_fullname(self, obj):
-        """Retrieves fullname from the personal_data JSON field[cite: 3]"""
-        # We use .get() to avoid errors if the key doesn't exist yet
-        return obj.personal_data.get('fullname', 'N/A')
+    def has_add_permission(self, request):
+        return True
 
-    @admin.display(description='City')
+    def formfield_for_dbfield(self, db_field, request, **kwargs):
+        # Only domain buckets: jsonform + react-json-form need explicit properties (no bare
+        # additionalProperties-only objects). Provenance / unmapped use default JSON editor.
+        if isinstance(db_field, models.JSONField):
+            schema_by_name = {
+                "personal_data": hr_json_schemas.dynamic_domain_schema_factory("personal_data"),
+                "location_data": hr_json_schemas.dynamic_domain_schema_factory("location_data"),
+                "professional_data": hr_json_schemas.dynamic_domain_schema_factory(
+                    "professional_data"
+                ),
+                "bank_data": hr_json_schemas.dynamic_domain_schema_factory("bank_data"),
+                "net_data": hr_json_schemas.dynamic_domain_schema_factory("net_data"),
+            }
+            if db_field.name in schema_by_name:
+                kwargs["widget"] = JSONFormWidget(
+                    schema=schema_by_name[db_field.name],
+                    validate_on_submit=True,
+                )
+        return super().formfield_for_dbfield(db_field, request, **kwargs)
+
+    def get_queryset(self, request):
+        qs = super().get_queryset(request)
+        return qs.annotate(
+            _admin_sort_display_name=Coalesce(
+                "fullname",
+                KeyTextTransform("fullname", "location_data"),
+                output_field=CharField(),
+            ),
+            _admin_sort_city=KeyTextTransform("city", "location_data"),
+            _admin_sort_email=KeyTextTransform("email", "personal_data"),
+            _admin_sort_job=KeyTextTransform("job", "professional_data"),
+            _admin_sort_company=KeyTextTransform("company", "professional_data"),
+        )
+
+    @admin.display(description=_("Passport"))
+    def col_passport(self, obj):
+        return obj.passport or "—"
+
+    @admin.display(description=_("Full name"), ordering="_admin_sort_display_name")
+    def display_fullname(self, obj):
+        if obj.fullname:
+            return obj.fullname
+        return (obj.location_data or {}).get("fullname") or "—"
+
+    @admin.display(description=_("Email"), ordering="_admin_sort_email")
+    def get_email(self, obj):
+        raw = (obj.personal_data or {}).get("email")
+        return raw or "—"
+
+    @admin.display(description=_("City"), ordering="_admin_sort_city")
     def get_city(self, obj):
-        """Retrieves city from the location_data JSON field[cite: 3]"""
-        return obj.location_data.get('city', 'N/A')
+        return (obj.location_data or {}).get("city") or "—"
 
-    @admin.display(description='Status', boolean=True)
+    @admin.display(description=_("Job"), ordering="_admin_sort_job")
+    def get_job(self, obj):
+        return (obj.professional_data or {}).get("job") or "—"
+
+    @admin.display(description=_("Company"), ordering="_admin_sort_company")
+    def get_company(self, obj):
+        return (obj.professional_data or {}).get("company") or "—"
+
+    @admin.display(description=_("Domains complete"), boolean=True)
     def is_complete_icon(self, obj):
-        """
-        Visual indicator (icon) that checks if all 5 domains are populated
-        True = Green Check / False = Red X
-        """
         domains = [
-            obj.personal_data, 
-            obj.location_data, 
-            obj.professional_data, 
-            obj.bank_data, 
-            obj.net_data
+            obj.personal_data,
+            obj.location_data,
+            obj.professional_data,
+            obj.bank_data,
+            obj.net_data,
         ]
-        # Returns True only if all dictionaries are not empty
         return all(bool(d) for d in domains)
+
+
+@admin.register(DataConflict)
+class DataConflictAdmin(ModelAdmin):
+    list_display = (
+        "id",
+        "employee",
+        "field_name",
+        "status",
+        "source_mongo_id",
+        "created_at",
+    )
+    list_filter = ("status", "field_name")
+    search_fields = ("field_name", "source_mongo_id", "employee__fullname", "employee__passport")
+    readonly_fields = (
+        "employee",
+        "field_name",
+        "old_value",
+        "new_value",
+        "source_mongo_id",
+        "source_domain",
+        "created_at",
+    )

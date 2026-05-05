@@ -360,5 +360,5 @@ $RECYCLE.BIN/
 
 # Custom rules
 logs/
-docker-compose.yml
 .env
+AGENTS.md

@@ -1,5 +1,28 @@
 services:
-  # 1. NoSQL (Raw Data)
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.5.0
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    networks:
+      - hr-network
+
+  kafka:
+    image: confluentinc/cp-kafka:7.5.0
+    depends_on:
+      - zookeeper
+    ports:
+      - "29092:29092"
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,PLAINTEXT_HOST://localhost:29092
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+    networks:
+      - hr-network
+
   mongodb:
     image: mongo:latest
     ports:
@@ -12,7 +35,6 @@ services:
     networks:
       - hr-network
 
-  # 2. SQL (Processed Data)
   postgres:
     image: postgres:15
     ports:
@@ -26,7 +48,6 @@ services:
     networks:
       - hr-network
 
-  # 3. Cache (Staging/Join)
   redis:
     image: redis:alpine
     ports:
@@ -34,7 +55,28 @@ services:
     networks:
       - hr-network
 
-  # 4. Monitoring (Prometheus)
+  pipeline:
+    build:
+      context: .
+      dockerfile: Dockerfile.pipeline
+    env_file: .env
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      MONGO_HOST: mongodb
+      REDIS_HOST: redis
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+    depends_on:
+      - kafka
+      - mongodb
+      - postgres
+      - redis
+    ports:
+      - "8000:8000"
+    networks:
+      - hr-network
+
   prometheus:
     image: prom/prometheus:latest
     container_name: hr-prometheus
@@ -42,12 +84,9 @@ services:
       - "9090:9090"
     volumes:
       - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml
-    extra_hosts:
-      - "host.docker.internal:host-gateway" 
     networks:
       - hr-network
 
-  # 5. UI (Grafana)
   grafana:
     image: grafana/grafana:latest
     ports:

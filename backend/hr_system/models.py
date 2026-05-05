@@ -1,72 +1,89 @@
 # backend/hr_system/models.py
 from django.db import models
 
+
 class Employee(models.Model):
     """
-    Hybrid model for systematizing employee data with a flexible schema.
-    Combines fixed columns for identity and JSONB columns for random data.
+    Hybrid model: passport master key, bridge columns, JSONB domain buckets.
+    Aligned with DataProcessingPrinciples / AGENTS.md (employees contract).
     """
 
-    # 1. Identity Anchors
-    id = models.AutoField(
-        primary_key=True
-    )  # id: Django automatically creates it as an AutoField (PK)
+    id = models.AutoField(primary_key=True)
+
     passport = models.CharField(
-        max_length=100,
+        max_length=50,
         unique=True,
-        null=True,
-        blank=True,
         db_index=True,
-        help_text="Master identifier (Business key)",
+        help_text="Master identity key (normalized upstream)",
     )
     fullname = models.CharField(
-        max_length=255,
+        max_length=200,
+        null=True,
+        blank=True,
+        help_text="Display / bridge full name (not unique)",
+    )
+    normalized_fullname = models.CharField(
+        max_length=200,
         null=True,
         blank=True,
         db_index=True,
-        help_text="Bridge key for fragment linking",
+        help_text="Normalized fullname for exact-match bridge lookups",
     )
-    current_address = models.CharField(
-        max_length=500,
+    normalized_address = models.CharField(
+        max_length=300,
         null=True,
         blank=True,
         db_index=True,
-        help_text="Current address for data joining",
+        help_text="Normalized address for exact-match bridge lookups",
     )
 
-    # 2. Domain Buckets (JSONB)
-    personal_data = models.JSONField(
-        default=dict,
-        blank=True,
-        help_text="Data: name, last_name, sex, telfnumber, email",
-    )
-    location_data = models.JSONField(
-        default=dict, blank=True, help_text="Data: address, city"
-    )
-    professional_data = models.JSONField(
-        default=dict,
-        blank=True,
-        help_text="Data: company, company_address, company_telfnumber, company_email, job",
-    )
-    bank_data = models.JSONField(
-        default=dict, blank=True, help_text="Data: IBAN, salary"
-    )
-    net_data = models.JSONField(default=dict, blank=True, help_text="Data: IPv4")
+    personal_data = models.JSONField(default=dict, blank=True)
+    location_data = models.JSONField(default=dict, blank=True)
+    professional_data = models.JSONField(default=dict, blank=True)
+    bank_data = models.JSONField(default=dict, blank=True)
+    net_data = models.JSONField(default=dict, blank=True)
+    unmapped_data = models.JSONField(default=dict, blank=True)
 
-    # 3. Safety Net
-    unmapped_data = models.JSONField(
-        default=dict, blank=True, help_text="New fields or unrecognized by the system"
-    )
+    source_ids = models.JSONField(default=list, blank=True)
+    source_timestamps = models.JSONField(default=dict, blank=True)
+    has_pending_conflicts = models.BooleanField(default=False)
 
-    # 4. Timestamps
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
-        db_table = "employees"  # table name in the database
-        verbose_name = "Employee"  # human-readable name for the model
-        verbose_name_plural = "Employees"  # human-readable plural name for the model
-        ordering = ["-updated_at"]  # default ordering by last update
+        db_table = "employees"
+        verbose_name = "Employee"
+        verbose_name_plural = "Employees"
+        ordering = ["-updated_at"]
 
     def __str__(self):
         return self.fullname or self.passport or f"Unknown-{self.id}"
+
+
+class DataConflict(models.Model):
+    """Sensitive-field (iban, salary) conflicts pending HR review."""
+
+    employee = models.ForeignKey(
+        Employee,
+        on_delete=models.CASCADE,
+        related_name="data_conflicts",
+    )
+    field_name = models.CharField(max_length=100)
+    old_value = models.TextField(null=True, blank=True)
+    new_value = models.TextField(null=True, blank=True)
+    source_mongo_id = models.CharField(max_length=50, null=True, blank=True)
+    source_domain = models.CharField(max_length=50, null=True, blank=True)
+    status = models.CharField(max_length=50, default="pending")
+    resolution = models.CharField(max_length=50, null=True, blank=True)
+    resolved_by = models.CharField(max_length=100, null=True, blank=True)
+    resolved_at = models.DateTimeField(null=True, blank=True)
+    resolution_history = models.JSONField(default=list, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "data_conflicts"
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.field_name} ({self.status}) #{self.id}"
