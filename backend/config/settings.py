@@ -42,15 +42,17 @@ ALLOWED_HOSTS = ['*']
 # Application definition
 
 INSTALLED_APPS = [
+    "jazzmin",
     "django.contrib.admin",
     "django.contrib.auth",
     "django.contrib.contenttypes",
     "django.contrib.sessions",
     "django.contrib.messages",
     "django.contrib.staticfiles",
-    'hr_system',
-    # My apps
-    'core',
+    "rest_framework",
+    "django_filters",
+    "hr_system",
+    "core",
 ]
 
 MIDDLEWARE = [
@@ -126,3 +128,34 @@ USE_TZ = True
 # https://docs.djangoproject.com/en/6.0/howto/static-files/
 
 STATIC_URL = "static/"
+
+LOGIN_URL = "/admin/login/"
+LOGIN_REDIRECT_URL = "/"
+
+REST_FRAMEWORK = {
+    "DEFAULT_PERMISSION_CLASSES": ["hr_system.permissions.IsHrViewer"],
+    "DEFAULT_AUTHENTICATION_CLASSES": [
+        "rest_framework.authentication.SessionAuthentication",
+        "rest_framework.authentication.BasicAuthentication",
+    ],
+    "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
+    "PAGE_SIZE": 25,
+    "DEFAULT_RENDERER_CLASSES": [
+        "rest_framework.renderers.JSONRenderer",
+        "rest_framework.renderers.BrowsableAPIRenderer",
+    ],
+}
+
+JAZZMIN_SETTINGS = {
+    "site_title": "HR Insights",
+    "site_header": "HR Insights",
+    "site_brand": "HR Insights",
+    "welcome_sign": "Processed profiles & sensitive-field conflicts",
+    "copyright": "HR Insights Pipeline",
+    "show_ui_builder": False,
+    "changeform_format": "horizontal_tabs",
+    "icons": {
+        "hr_system.Employee": "fas fa-user-shield",
+        "hr_system.DataConflict": "fas fa-balance-scale",
+    },
+}

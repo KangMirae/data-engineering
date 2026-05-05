@@ -102,4 +102,8 @@ def mask_pii_data(data: dict) -> dict:
     if "address" in masked and masked["address"]:
         masked["address"] = mask_address(str(masked["address"]))
 
+    for _ip_key in ("ipv4", "IPv4"):
+        if _ip_key in masked and masked[_ip_key]:
+            masked[_ip_key] = "[IPv4_PRESENT]"
+
     return masked
