@@ -5,6 +5,12 @@ from core.schemas import PersonalData, BankData, ProfessionalData, NetData, Empl
 
 class TestPersonalDataCleaner:
 
+    def test_extra_fields_allowed(self):
+        p = PersonalData.model_validate({"name": "Ana", "unexpected_meta": "x"})
+        dumped = p.model_dump()
+        assert dumped["name"] == "Ana"
+        assert dumped["unexpected_meta"] == "x"
+
     def test_sex_array_to_string(self):
         p = PersonalData(sex=["female"])
         assert p.sex == "female"

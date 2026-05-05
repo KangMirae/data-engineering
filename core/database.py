@@ -35,7 +35,7 @@ def with_retries(func):
     """Decorator for exponential backoff retries with non-retryable exception bypass."""
     @functools.wraps(func)
     def wrapper(*args, **kwargs):
-        max_retries = 5
+        max_retries = 3
         delay = 2
         for i in range(max_retries):
             try:

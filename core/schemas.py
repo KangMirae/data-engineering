@@ -1,10 +1,11 @@
 # core/schemas.py
 import re
 from typing import Optional
-from pydantic import BaseModel, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
 
 class PersonalData(BaseModel):
+    model_config = ConfigDict(extra="allow")
     name: Optional[str] = None
     last_name: Optional[str] = None
     sex: Optional[str] = None          # cleaner: array → string
@@ -29,12 +30,16 @@ class PersonalData(BaseModel):
 
 
 class LocationData(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
     fullname: Optional[str] = None
     city: Optional[str] = None
     address: Optional[str] = None
 
 
 class ProfessionalData(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
     fullname: Optional[str] = None
     company: Optional[str] = None
     job: Optional[str] = None
@@ -65,6 +70,8 @@ class ProfessionalData(BaseModel):
 
 
 class BankData(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
     passport: Optional[str] = None
     iban: Optional[str] = None
     salary: Optional[float] = None     # cleaner: string → float
@@ -115,6 +122,8 @@ class BankData(BaseModel):
 
 
 class NetData(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
     address: Optional[str] = None
     ipv4: Optional[str] = None
 
@@ -132,6 +141,8 @@ class EmployeeProfile(BaseModel):
     Final unified profile. Used for PostgreSQL serialization.
     All domains optional — profile grows as fragments arrive.
     """
+    model_config = ConfigDict(extra="allow")
+
     passport: str
     personal_data: Optional[PersonalData] = None
     location_data: Optional[LocationData] = None

@@ -1,6 +1,8 @@
 # tests/test_accumulator.py
 import pytest
-from pipeline.redis_accumulator import RedisAccumulator, FIELD_DOMAIN_MAP
+
+from core.utils import normalize_address
+from pipeline.redis_accumulator import FIELD_DOMAIN_MAP, RedisAccumulator
 
 
 class TestFieldClassification:
@@ -130,7 +132,8 @@ class TestOrphanDetection:
     def test_fragment_with_only_address_saved_as_pending(self, patch_redis):
         acc = RedisAccumulator()
         acc.process_fragment({"address": "Calle Mayor 1", "IPv4": "1.2.3.4"})
-        pending = patch_redis.lrange("pending:addr:Calle Mayor 1", 0, -1)
+        na = normalize_address("Calle Mayor 1")
+        pending = patch_redis.lrange(f"pending:addr:{na}", 0, -1)
         assert len(pending) == 1
 
 
