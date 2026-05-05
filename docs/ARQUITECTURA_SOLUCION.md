@@ -277,7 +277,7 @@ Si un enlace antiguo apuntaba a `SOLUTION_ARCHITECTURE.md`, debe apuntar a **`do
 |-----------|-----|
 | `DataProcessingPrinciples.md` | **Qué** hay que cumplir (constitución). |
 | `docs/ARQUITECTURA_SOLUCION.md` (este) | **Cómo** está resuelto en código y **por qué**. |
-| `AGENTS.md` | Reglas para agentes/contribuidores y rutas obligatorias. |
+| `docs/DEVELOPER_HANDOVER.md` | Handover técnico en **inglés** : mapa del repo, extensiones, tests. |
 | `README.md` | Propósito del proyecto, árbol y **uso paso a paso** para evaluadores. |
 
 ---

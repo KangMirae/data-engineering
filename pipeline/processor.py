@@ -1,5 +1,10 @@
 # pipeline/processor.py
-"""Prometheus metrics for the HR pipeline (issue: observability)."""
+"""
+Prometheus metrics HTTP server and counters for the HR pipeline (observability only).
+
+The main processing logic lives in ``pipeline.consumer`` and ``pipeline.redis_accumulator``;
+this module intentionally stays small so metrics can be imported without heavy side effects.
+"""
 
 import time
 

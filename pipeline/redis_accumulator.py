@@ -1,4 +1,12 @@
 # pipeline/redis_accumulator.py
+"""
+Redis-backed fragment assembly: map incoming Kafka fields to domain buckets per passport.
+
+Uses ``IdentityResolver`` for bridge keys (fullname / address). Pending lists defer fragments
+until a passport-backed bridge exists. TTL must stay aligned with DataProcessingPrinciples (30 minutes).
+"""
+from __future__ import annotations
+
 import json
 from loguru import logger
 
@@ -7,6 +15,7 @@ from core.domain_buckets import validate_classified_buckets
 from core.utils import normalize_address, normalize_fullname, normalize_passport
 from pipeline.redis_identity import IdentityResolver
 
+# 30 minutes — must match the temporary Redis contract in DataProcessingPrinciples.md / AGENTS.md.
 TTL_SECONDS = 1800
 
 FIELD_DOMAIN_MAP = {
@@ -33,6 +42,11 @@ FIELD_DOMAIN_MAP = {
 
 
 class RedisAccumulator:
+    """
+    Classifies payloads into Pydantic domain dicts, merges into Redis per normalized passport,
+    and coordinates retries of fragments that arrived before identity bridges existed.
+    """
+
     def __init__(self):
         self.resolver = IdentityResolver()
         self.redis = get_redis_client()
@@ -133,6 +147,12 @@ class RedisAccumulator:
         )
 
     def process_fragment(self, fragment: dict) -> str | None:
+        """
+        Register bridges, drain pending queues when possible, resolve passport.
+
+        Returns normalized passport string when the fragment can be tied to an employee
+        candidate; ``None`` if the fragment stays pending (soft orphan path handled upstream).
+        """
         self.resolver.register_identity_bridges(fragment)
 
         name = fragment.get("name")

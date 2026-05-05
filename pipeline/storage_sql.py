@@ -1,7 +1,9 @@
 # pipeline/storage_sql.py
 """
-PostgreSQL persistence: micro-batched UPSERT (50 rows or 1s), merge rules,
-sensitive-field conflicts (issue #13).
+PostgreSQL persistence from the pipeline process: micro-batched UPSERT and sensitive-field conflicts.
+
+Bootstraps Django once (``django.setup()``) so ORM models match the Admin-facing schema. Flush rules:
+``BATCH_SIZE`` / ``BATCH_MAX_AGE_SEC`` in ``pipeline/sql_merge.py``.
 """
 from __future__ import annotations
 
@@ -80,6 +82,7 @@ class MicroBatchWriter:
         source_mongo_id: str,
         source_created_at: datetime,
     ) -> FlushResult | None:
+        """Append one upsert; flush when batch is full or stale. Returns flush result if a batch ran."""
         raw_p = serialized_data.get("passport")
         passport = normalize_passport(str(raw_p)) if raw_p else None
         if not passport:

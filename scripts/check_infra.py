@@ -1,4 +1,9 @@
 # scripts/check_infra.py
+"""
+Infrastructure smoke test for local or CI environments (Postgres, Mongo, Redis, Kafka TCP, logs dir).
+
+Exits 0 even on failures — prints human-readable lines for operators. Used after ``docker compose up``.
+"""
 import os
 import socket
 import sys

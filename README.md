@@ -6,6 +6,7 @@ Sistema de pipeline en tiempo casi real: eventos HR desde **Kafka** → persiste
 |-----------|-----|
 | [DataProcessingPrinciples.md](DataProcessingPrinciples.md) | **Política obligatoria**: cadena de identidad, campos sensibles, idempotencia, prohibiciones. |
 | [docs/ARQUITECTURA_SOLUCION.md](docs/ARQUITECTURA_SOLUCION.md) | **Arquitectura y decisiones de diseño** (profundidad tipo “solución”, útil para presentaciones). |
+| [docs/DEVELOPER_HANDOVER.md](docs/DEVELOPER_HANDOVER.md) | **Entrega a desarrolladores (inglés)**: mapa del código, flujos, extensiones, tests. |
 
 ---
 
@@ -22,10 +23,10 @@ Sistema de pipeline en tiempo casi real: eventos HR desde **Kafka** → persiste
 ```text
 .
 ├── DataProcessingPrinciples.md   # política de datos
-├── AGENTS.md
 ├── README.md
 ├── docs/
-│   └── ARQUITECTURA_SOLUCION.md    # decisiones técnicas detalladas
+│   ├── ARQUITECTURA_SOLUCION.md    # decisiones técnicas (español)
+│   └── DEVELOPER_HANDOVER.md       # handover / mantenimiento (inglés)
 ├── docker-compose.yml              # Kafka, Zookeeper, Mongo, Postgres, Redis, pipeline, Prometheus, Grafana
 ├── pyproject.toml                  # Python >= 3.12, dependencias (uv)
 ├── core/                           # esquemas Pydantic, DB helpers, utilidades, validación compartida
@@ -259,7 +260,8 @@ Usa `DJANGO_SETTINGS_MODULE=config.settings_test` definido en `pyproject.toml` (
 
 ## Documentación ampliada
 
-Para decisiones de diseño, mapas de código y apéndices alineados con esta guía, consulta **[docs/ARQUITECTURA_SOLUCION.md](docs/ARQUITECTURA_SOLUCION.md)** (incluye **Apéndice A** con enlace cruzado a esta sección).
+- **[docs/ARQUITECTURA_SOLUCION.md](docs/ARQUITECTURA_SOLUCION.md)** — decisiones de diseño y apéndices (incluye **Apéndice A** enlazado con esta guía de uso).
+- **[docs/DEVELOPER_HANDOVER.md](docs/DEVELOPER_HANDOVER.md)** — guía en **inglés** para el equipo que mantenga el código tras la entrega : rutas de módulos, flujos, puntos de extensión, convención de **comentarios/docstrings solo en inglés**.
 
 ---
 

@@ -1,3 +1,7 @@
+# backend/hr_system/forms.py
+"""
+Admin ModelForm for ``Employee`` — mirrors pipeline validation via ``validate_classified_buckets``.
+"""
 from __future__ import annotations
 
 import copy

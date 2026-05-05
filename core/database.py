@@ -1,4 +1,10 @@
 # core/database.py
+"""
+Thin database accessors (PostgreSQL, MongoDB, Redis) with retry-on-transient-failure.
+
+Loads environment variables from ``.env`` at import time via ``python-dotenv`` so CLI scripts
+and the pipeline process share the same configuration as long as the working directory allows discovery.
+"""
 import os
 import time
 import functools
@@ -56,6 +62,7 @@ def with_retries(func):
 # --- PostgreSQL ---
 @with_retries
 def get_pg_connection():
+    """Return a new psycopg2 connection (not pooled — callers should close promptly)."""
     conn = psycopg2.connect(
         host=os.getenv("POSTGRES_HOST", "localhost"),
         database=os.getenv("POSTGRES_DB"),
@@ -68,6 +75,7 @@ def get_pg_connection():
 # --- MongoDB (Singleton) ---
 @with_retries
 def get_mongo_client():
+    """Singleton MongoClient configured from ``MONGO_*`` environment variables."""
     global _mongo_client
     if _mongo_client is not None:
         return _mongo_client
@@ -87,6 +95,7 @@ def get_mongo_client():
 # --- Redis (Singleton) ---
 @with_retries
 def get_redis_client():
+    """Singleton Redis client with ``decode_responses=True`` for string payloads."""
     global _redis_client
     if _redis_client is not None:
         return _redis_client

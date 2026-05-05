@@ -1,4 +1,11 @@
 # pipeline/storage_mongo.py
+"""
+MongoDB access for the ``hr_pro.raw_messages`` collection: raw insert, status updates, indexes.
+
+Indexes match [DataProcessingPrinciples](../DataProcessingPrinciples.md): unique Kafka coordinate and orphan look-up keys.
+"""
+from __future__ import annotations
+
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -19,6 +26,8 @@ class RawInsertResult:
 
 
 class MongoStorage:
+    """Ensures indexes exist and exposes insert + processing_status mutation helpers."""
+
     def __init__(self):
         self.client = get_mongo_client()
         self.db = self.client["hr_pro"]
@@ -74,6 +83,12 @@ class MongoStorage:
         normalized_fullname: str | None = None,
         normalized_address: str | None = None,
     ) -> RawInsertResult:
+        """
+        Insert one Kafka message as ``processing_status=raw``.
+
+        Duplicate (topic, partition, offset) raises ``DuplicateKeyError`` internally and returns
+        ``RawInsertResult(duplicate_kafka=True)`` so the caller can skip processing.
+        """
         now = datetime.now(timezone.utc)
         document = {
             "payload": raw_payload,

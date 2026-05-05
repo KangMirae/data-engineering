@@ -1,14 +1,16 @@
 # pipeline/main.py
 """
-Issue #14: end-to-end continuous pipeline entry.
+Continuous pipeline CLI (issue #14): optional Prometheus ``/metrics`` + Kafka ingestor loop.
 
-Starts Prometheus metrics (background) and the Kafka → Mongo → Redis → PostgreSQL ingestor.
+Loads ``.env`` from the repository root, ensures ``logs/`` exists, then starts
+``run_ingestor_forever`` from ``pipeline.consumer``.
 
 Run locally::
 
     uv run python -m pipeline.main
 
 Docker Compose runs the same module via the ``pipeline`` service (``Dockerfile.pipeline``).
+Use ``--no-metrics`` or ``--metrics-port`` if port 8000 conflicts with Django dev server.
 """
 from __future__ import annotations
 

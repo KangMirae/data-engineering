@@ -1,4 +1,12 @@
 # core/schemas.py
+""" 
+Pydantic v2 domain models for HR fragments (Kafka pipeline + Admin parity).
+
+``model_config = ConfigDict(extra="allow")`` preserves unknown producer fields so they can
+be routed to ``unmapped_data`` downstream rather than being dropped at validation time.
+"""
+from __future__ import annotations
+
 import re
 from typing import Any, Optional
 

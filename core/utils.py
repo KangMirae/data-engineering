@@ -1,4 +1,9 @@
 # core/utils.py
+"""
+Normalization and PII masking helpers shared by the pipeline, Django, and tests.
+
+Masking patterns are defined by project policy — do not reimplement masking in other modules.
+"""
 from __future__ import annotations
 
 import re

@@ -1,4 +1,14 @@
 # pipeline/consumer.py
+"""
+Kafka consumer loop for HR fragments: Mongo raw persistence first, then validation and Redis assembly.
+
+Order of guarantees (see DataProcessingPrinciples.md / AGENTS.md):
+    1. Insert into MongoDB ``raw_messages`` before any processing branch.
+    2. On duplicate (topic, partition, offset), skip processing (idempotent at-least-once).
+    3. Run ``validate_classified_buckets`` before Redis merge / SQL enqueue (no invalid data in Postgres).
+"""
+from __future__ import annotations
+
 import json
 import os
 import signal
@@ -45,7 +55,12 @@ def _apply_sql_flush_results(mongo: MongoStorage, fr: FlushResult | None) -> Non
 
 
 def infer_domain(payload: dict) -> str:
-    """Best-effort domain label for raw_messages.domain (not a substitute for full processor)."""
+    """
+    Heuristic label stored on the Mongo raw document (``domain`` field).
+
+    Used for indexing and ops visibility only; authoritative domain validation happens
+    via Pydantic after ``classify_fragment`` builds buckets.
+    """
     has_ipv4 = bool(payload.get("IPv4") or payload.get("ipv4"))
     has_addr = bool(payload.get("address"))
     has_fn = bool(payload.get("fullname")) or (
@@ -108,6 +123,11 @@ logger.add(
 
 
 class BufferedRawIngestor:
+    """
+    Polls Kafka, writes raw payloads to Mongo, validates buckets, resolves identity via Redis,
+    and enqueues PostgreSQL micro-batches. Applies SQL flush results back to Mongo statuses.
+    """
+
     def __init__(self):
         self.conf = {
             "bootstrap.servers": os.getenv("KAFKA_BOOTSTRAP_SERVERS", "localhost:29092"),

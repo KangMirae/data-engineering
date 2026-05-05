@@ -1,15 +1,32 @@
 # pipeline/redis_identity.py
+"""
+Redis identity bridges and per-passport JSON state (not a source of truth — Postgres is).
+
+Implements exact-match bridge keys only (no fuzzy matching), supporting the chain:
+passport ↔ fullname ↔ address as required by project principles.
+"""
+from __future__ import annotations
+
 import json
 from loguru import logger
 
 from core.database import get_redis_client
 from core.utils import normalize_address, normalize_fullname, normalize_passport
 
+# Same TTL policy as ``redis_accumulator`` (30-minute staging window).
 TTL_SECONDS = 1800
 
 
 class IdentityResolver:
-    """Redis bridges using normalized keys: fullname:{n} → passport, address:{n} → fullname."""
+    """
+    Maintains Redis keys:
+
+    - ``fullname:{normalized}`` → normalized passport string
+    - ``address:{normalized_address}`` → normalized fullname string (bridge step before passport)
+    - ``passport:{np}:state`` → merged scalar fields for hot assembly
+
+    Values are plain strings or JSON; callers must normalize via ``core.utils`` helpers.
+    """
 
     def __init__(self):
         self.redis = get_redis_client()

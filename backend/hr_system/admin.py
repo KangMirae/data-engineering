@@ -1,3 +1,10 @@
+# backend/hr_system/admin.py
+"""
+Django Admin registration for HR models (django-unfold, JSONForm for JSONField buckets).
+
+Business rules: passport must remain stable; JSON edits use the same Pydantic validation as the pipeline
+(see ``EmployeeAdminForm``).
+"""
 from django.contrib import admin
 from django.db import models
 from django.db.models.fields import CharField
