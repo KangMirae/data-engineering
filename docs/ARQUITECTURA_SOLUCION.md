@@ -32,7 +32,7 @@ Producer → Kafka → Consumer (pipeline)
 → Clasificación/normalización/validación (Pydantic)
 → Redis (ensamblaje temporal)
 → PostgreSQL (perfil unificado)
-→ Django Admin / API / dashboard
+→ Django Admin / API
 
 **Decisión**:
 
@@ -146,6 +146,9 @@ Reglas:
 ### 9.1 Admin
 
 * Uso de django-unfold
+* Incluye entrada de **Orphan reprocessing** dentro del propio Admin para operadores HR/staff
+* Reprocessing con guardas operativas (filtros mínimos, rango máximo de fechas y ejecución por lotes de 500)
+* Resolución manual de conflictos sensibles (`iban`, `salary`) con acciones Admin (approve/ignore) y trazabilidad de resolución
 
 ### 9.2 Políticas
 
@@ -175,6 +178,7 @@ Reglas:
 
 * Métricas en puerto 8000
 * Logs estructurados y enmascarados
+* Contadores específicos de reconciliación/reprocessing para operación (`reconciliation_runs_total`, `reconciliation_stale_pending_promoted_total`, `reconciliation_cross_store_repaired_total`, `reprocess_batches_total`)
 
 ---
 
@@ -193,9 +197,9 @@ Reglas:
 
 ## 14. Trade-offs
 
-* UI limitada
-* Sin auditoría completa
-* Mejora futura en UX
+* Reprocessing masivo requiere guardas para no impactar operación (filtro mínimo, rango de fechas, chunking)
+* Fullname/address siguen siendo bridge keys no únicas (algunos orphans son estructuralmente inevitables)
+* Reconciliación cross-store reduce inconsistencia, pero no sustituye una clave global upstream (`person_id`)
 
 ---
 
@@ -232,8 +236,9 @@ Reglas:
 
 ## 19. Pendiente
 
-* reconciliación automática
-* UI de reprocesamiento
+* mejoras de reporting de calidad de datos por dominio
+* visualización comparativa de ratio `matched/orphan/failed` por ventana temporal
+* herramientas de diagnóstico rápido para cardinalidad de bridge keys (fullname/address)
 
 ---
 
@@ -279,6 +284,7 @@ Si un enlace antiguo apuntaba a `SOLUTION_ARCHITECTURE.md`, debe apuntar a **`do
 | `DataProcessingPrinciples.md` | **Qué** hay que cumplir (constitución). |
 | `docs/ARQUITECTURA_SOLUCION.md` (este) | **Cómo** está resuelto en código y **por qué**. |
 | `docs/DEVELOPER_HANDOVER.md` | Handover técnico en **inglés** : mapa del repo, extensiones, tests. |
+| `docs/PROYECTO_TREE_MAP.md` | Mapa detallado de estructura y responsabilidades de carpetas/archivos. |
 | `README.md` | Propósito del proyecto, árbol y **uso paso a paso** para evaluadores. |
 
 ---

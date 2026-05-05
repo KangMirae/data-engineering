@@ -50,7 +50,7 @@ class PersonalData(BaseModel):
     @field_validator("sex", mode="after")
     @classmethod
     def sex_normalize_mf(cls, v: Any) -> Any:
-        """Store only M / F / unset (legacy male/female strings normalized)."""
+        """Store only M / F / UNKNOWN / unset (legacy and allowed unknown codes normalized)."""
         if v is None or (isinstance(v, str) and not v.strip()):
             return None
         return normalize_sex_mf(v)

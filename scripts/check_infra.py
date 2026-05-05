@@ -17,6 +17,14 @@ for _p in (str(ROOT), str(BACKEND)):
 
 from core.database import get_mongo_client, get_pg_connection, get_redis_client
 
+REQUIRED_MONGO_INDEXES = {
+    "uq_kafka_coordinate",
+    "idx_lookup_fullname",
+    "idx_lookup_address",
+    "idx_pending_cleanup",
+    "idx_reprocessing",
+}
+
 
 def _kafka_bootstrap() -> tuple[str, int]:
     raw = os.getenv("KAFKA_BOOTSTRAP_SERVERS", "localhost:29092")
@@ -32,13 +40,17 @@ def run_test():
         conn = get_pg_connection()
         cur = conn.cursor()
         cur.execute(
-            "SELECT 1 FROM information_schema.tables "
-            "WHERE table_schema='public' AND table_name='employees'"
+            "SELECT table_name FROM information_schema.tables "
+            "WHERE table_schema='public' AND table_name IN ('employees', 'data_conflicts')"
         )
-        ok = cur.fetchone() is not None
+        existing_tables = {row[0] for row in cur.fetchall()}
+        missing_tables = {"employees", "data_conflicts"} - existing_tables
         cur.close()
         conn.close()
-        print("PostgreSQL: OK" if ok else "PostgreSQL: connected but employees table missing")
+        if missing_tables:
+            print(f"PostgreSQL: connected but missing tables: {sorted(missing_tables)}")
+        else:
+            print("PostgreSQL: OK (employees, data_conflicts)")
     except Exception as e:
         print(f"PostgreSQL: FAILED ({e})")
 
@@ -47,7 +59,14 @@ def run_test():
         client.admin.command("ping")
         coll = client["hr_pro"]["raw_messages"]
         idx = list(coll.index_information().keys())
-        print(f"MongoDB: OK (raw_messages indexes: {len(idx)})")
+        missing_indexes = sorted(REQUIRED_MONGO_INDEXES - set(idx))
+        if missing_indexes:
+            print(
+                "MongoDB: connected but missing indexes on raw_messages: "
+                f"{missing_indexes}"
+            )
+        else:
+            print(f"MongoDB: OK (required indexes present: {len(REQUIRED_MONGO_INDEXES)})")
     except Exception as e:
         print(f"MongoDB: FAILED ({e})")
 

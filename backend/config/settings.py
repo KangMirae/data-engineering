@@ -171,6 +171,11 @@ UNFOLD = {
                         "icon": "warning",
                         "link": "/admin/hr_system/dataconflict/",
                     },
+                    {
+                        "title": "Orphan reprocessing",
+                        "icon": "sync",
+                        "link": "/admin/hr_system/employee/orphan-reprocessing/",
+                    },
                 ],
             },
         ],

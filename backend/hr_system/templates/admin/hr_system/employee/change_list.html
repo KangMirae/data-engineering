@@ -1,0 +1,10 @@
+{% extends "admin/change_list.html" %}
+
+{% block object-tools-items %}
+  <li>
+    <a href="{% url 'admin:hr_system_employee_orphan_reprocessing' %}">
+      Orphan reprocessing
+    </a>
+  </li>
+  {{ block.super }}
+{% endblock %}

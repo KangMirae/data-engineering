@@ -209,10 +209,27 @@ Además de la normalización de la tabla anterior, los modelos Pydantic (`Person
 | ----- | -------------- |
 | `email`, `company_email` | Tras `trim` (y `lowercase` donde ya aplica la política), debe cumplir sintaxis RFC vía `email-validator`; si no, error de validación. |
 | `name`, `last_name`, `fullname` (datos de persona) | Solo caracteres Unicode de letra (categoría `L*`), espacio, guion (`-`) y apóstrofe (`'` / `’`); cualquier otro símbolo (p. ej. paréntesis o `@` en el nombre) → error. **No** es coincidencia aproximada: es un conjunto de caracteres permitidos explícito. |
-| `sex` | Solo `M` / `F` o vacío; cadenas legadas `male` / `female` (o listas de un elemento equivalentes) se normalizan a `M` / `F`. Otros valores → error. |
+| `sex` | Valores canónicos: `M`, `F`, `UNKNOWN` o vacío. Cadenas legadas `male` / `female` (o listas de un elemento equivalentes) se normalizan a `M` / `F`; códigos desconocidos permitidos (p. ej. `ND`, `N/D`, `NA`, `N/A`, `X`, `U`) se normalizan a `UNKNOWN` por lista fija. |
 | `passport` | **No** se impone un patrón MRZ fijo por país. Tras la normalización de la tabla (solo `[A-Z0-9]`), debe quedar al menos un carácter y no superar la longitud máxima de la columna (`VARCHAR(50)`). |
 
 Si la validación falla en la ingesta: `processing_status = failed`, `error_code = VALIDATION_ERROR`, `error_details` con el motivo. En Admin: el formulario muestra el error y **no** persiste el cambio hasta que los datos cumplan el esquema.
+
+### 3.6.2 Matriz de manejo de valores desconocidos (policy matrix)
+
+| Campo / grupo | Política | Acción |
+| ------------- | -------- | ------ |
+| `passport` | `strict_fail` | Si tras normalización no queda valor utilizable o excede límites de columna, `failed + VALIDATION_ERROR`. |
+| `fullname` (persona) | `strict_fail` | Debe cumplir conjunto permitido de caracteres; sin fuzzy. Si no cumple, `failed + VALIDATION_ERROR`. |
+| `address` | `normalize_and_continue` | Normalizar para lookup exacto; no usar fuzzy. Si no permite resolución de identidad, deriva a `orphan` según cadena de identidad. |
+| `sex` | `map_unknown_and_continue` | Mapear `M/F` y equivalentes; códigos desconocidos permitidos por lista fija → `UNKNOWN`. Solo formatos no soportados (tipo no textual no vacío) fallan validación. |
+| `email` / `company_email` | `strict_fail` | Debe cumplir RFC; si no, `failed + VALIDATION_ERROR`. |
+| Campos extra no modelados | `quarantine_only` | Persistir en `unmapped_data`; no bloquear por sí mismos el flujo. |
+
+Reglas:
+
+1. Esta matriz aplica tanto a pipeline como a edición en Django Admin.
+2. El payload raw en MongoDB no se reescribe; las transformaciones aplican al estado procesado.
+3. `map_unknown_and_continue` debe ser determinista con listas fijas versionadas en código (sin heurísticas).
 
 ## 3.7 Prohibición de fuzzy matching
 
@@ -1800,13 +1817,14 @@ Ninguna mejora futura puede relajar las reglas de identidad de v4.0.
 8. MongoDB es la fuente de raw y reprocessing.
 9. Redis es temporal.
 10. Logs son auditoría, no fuente de verdad.
-11. Pydantic validation es obligatoria antes de SQL.
-12. Los datos sensibles solo cambian automáticamente en primer insert o si el campo previo está vacío.
-13. Cambios de `iban` y `salary` requieren aprobación humana.
-14. `retry_count` de reprocessing no tiene máximo.
-15. DB retry automático tiene máximo 3 intentos.
-16. Un dato ausente es aceptable.
-17. Un dato incorrectamente unido a otra persona es inaceptable.
+11. Si un fragmento supera el umbral operativo de `pending`, la reconciliación debe promoverlo en MongoDB a `orphan` con `orphan_type` y `orphan_reason` explícitos; `logs/orphans.json` refleja esa decisión pero no la reemplaza.
+12. Pydantic validation es obligatoria antes de SQL.
+13. Los datos sensibles solo cambian automáticamente en primer insert o si el campo previo está vacío.
+14. Cambios de `iban` y `salary` requieren aprobación humana.
+15. `retry_count` de reprocessing no tiene máximo.
+16. DB retry automático tiene máximo 3 intentos.
+17. Un dato ausente es aceptable.
+18. Un dato incorrectamente unido a otra persona es inaceptable.
 
 ---
 
