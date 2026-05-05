@@ -1,10 +1,9 @@
 # pipeline/redis_accumulator.py
 import json
 from loguru import logger
-from pydantic import ValidationError
 
 from core.database import get_redis_client
-from core.schemas import BankData, LocationData, NetData, PersonalData, ProfessionalData
+from core.domain_buckets import validate_classified_buckets
 from core.utils import normalize_address, normalize_fullname, normalize_passport
 from pipeline.redis_identity import IdentityResolver
 
@@ -31,26 +30,6 @@ FIELD_DOMAIN_MAP = {
     "salary": "bank_data",
     "IPv4": "net_data",
 }
-
-
-def validate_classified_buckets(buckets: dict) -> tuple[bool, str | None]:
-    """Pydantic validation per non-empty domain bucket."""
-    checks = [
-        ("personal_data", PersonalData),
-        ("location_data", LocationData),
-        ("professional_data", ProfessionalData),
-        ("bank_data", BankData),
-        ("net_data", NetData),
-    ]
-    for name, model in checks:
-        data = buckets.get(name)
-        if not data:
-            continue
-        try:
-            model(**data)
-        except ValidationError as e:
-            return False, f"{name}: {e}"
-    return True, None
 
 
 class RedisAccumulator:

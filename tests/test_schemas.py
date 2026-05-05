@@ -1,6 +1,16 @@
 # tests/test_schemas.py
 import pytest
-from core.schemas import PersonalData, BankData, ProfessionalData, NetData, EmployeeProfile
+from pydantic import ValidationError
+
+from core.domain_buckets import validate_classified_buckets
+from core.schemas import (
+    BankData,
+    EmployeeProfile,
+    LocationData,
+    NetData,
+    PersonalData,
+    ProfessionalData,
+)
 
 
 class TestPersonalDataCleaner:
@@ -13,11 +23,11 @@ class TestPersonalDataCleaner:
 
     def test_sex_array_to_string(self):
         p = PersonalData(sex=["female"])
-        assert p.sex == "female"
+        assert p.sex == "F"
 
     def test_sex_already_string(self):
         p = PersonalData(sex="male")
-        assert p.sex == "male"
+        assert p.sex == "M"
 
     def test_sex_empty_array_returns_none(self):
         p = PersonalData(sex=[])
@@ -39,7 +49,34 @@ class TestPersonalDataCleaner:
             telfnumber="600123456", email="ana@test.com"
         )
         assert p.passport == "AB123456"
-        assert p.sex == "female"
+        assert p.sex == "F"
+
+    def test_sex_invalid_rejected(self):
+        with pytest.raises(ValidationError):
+            PersonalData(sex="maybe")
+
+    def test_invalid_email_rejected(self):
+        with pytest.raises(ValidationError):
+            PersonalData(email="not-an-email")
+
+    def test_name_with_punctuation_rejected(self):
+        with pytest.raises(ValidationError):
+            PersonalData(name="Dr(a).", last_name="Smith")
+
+    def test_location_fullname_invalid_rejected(self):
+        with pytest.raises(ValidationError):
+            LocationData(fullname="X@#$")
+
+
+class TestDomainBucketValidation:
+
+    def test_validate_classified_buckets_rejects_bad_personal(self):
+        ok, err = validate_classified_buckets(
+            {"personal_data": {"email": "bad", "name": "Ana"}}
+        )
+        assert ok is False
+        assert err is not None
+        assert "personal_data" in err
 
 
 class TestBankDataCleaner:

@@ -42,7 +42,9 @@ ALLOWED_HOSTS = ['*']
 # Application definition
 
 INSTALLED_APPS = [
-    "jazzmin",
+    "unfold",
+    "unfold.contrib.filters",
+    "django_jsonform",
     "django.contrib.admin",
     "django.contrib.auth",
     "django.contrib.contenttypes",
@@ -146,16 +148,31 @@ REST_FRAMEWORK = {
     ],
 }
 
-JAZZMIN_SETTINGS = {
-    "site_title": "HR Insights",
-    "site_header": "HR Insights",
-    "site_brand": "HR Insights",
-    "welcome_sign": "Processed profiles & sensitive-field conflicts",
-    "copyright": "HR Insights Pipeline",
-    "show_ui_builder": False,
-    "changeform_format": "horizontal_tabs",
-    "icons": {
-        "hr_system.Employee": "fas fa-user-shield",
-        "hr_system.DataConflict": "fas fa-balance-scale",
+UNFOLD = {
+    "SITE_TITLE": "HR Insights",
+    "SITE_HEADER": "HR Insights",
+    "SITE_SYMBOL": "groups",
+    "SHOW_HISTORY": True,
+    "SIDEBAR": {
+        "show_search": True,
+        "show_all_applications": True,
+        "navigation": [
+            {
+                "title": "HR",
+                "separator": True,
+                "items": [
+                    {
+                        "title": "Employees",
+                        "icon": "badge",
+                        "link": "/admin/hr_system/employee/",
+                    },
+                    {
+                        "title": "Data conflicts",
+                        "icon": "warning",
+                        "link": "/admin/hr_system/dataconflict/",
+                    },
+                ],
+            },
+        ],
     },
 }

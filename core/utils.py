@@ -1,6 +1,9 @@
 # core/utils.py
+from __future__ import annotations
+
 import re
 import unicodedata
+from typing import Any
 
 
 def _strip_accents(value: str) -> str:
@@ -31,6 +34,35 @@ def normalize_fullname(value: str | None) -> str | None:
 def normalize_address(value: str | None) -> str | None:
     """Same rules as fullname for address bridge keys."""
     return normalize_fullname(value)
+
+
+def normalize_sex_mf(value: Any) -> str | None:
+    """
+    Normalize sex to 'M', 'F', or None (strict, no fuzzy matching).
+    Accepts legacy strings (male/female) and single-element lists from Kafka.
+    """
+    if value is None:
+        return None
+    if isinstance(value, list):
+        value = value[0] if value else None
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError("sex must be text, a one-element list, or empty")
+    s = value.strip()
+    if not s:
+        return None
+    low = s.lower()
+    if low in ("f", "female"):
+        return "F"
+    if low in ("m", "male"):
+        return "M"
+    up = s.upper()
+    if up == "F":
+        return "F"
+    if up == "M":
+        return "M"
+    raise ValueError("sex must be M, F, Male, Female, or empty")
 
 
 def normalize_email(value: str | None) -> str | None:

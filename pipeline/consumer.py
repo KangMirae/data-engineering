@@ -24,7 +24,8 @@ from core.utils import (
     normalize_passport,
 )
 from pipeline.processor import IDENTITY_RESOLUTION_SUCCESS, MESSAGES_PROCESSED
-from pipeline.redis_accumulator import RedisAccumulator, validate_classified_buckets
+from core.domain_buckets import validate_classified_buckets
+from pipeline.redis_accumulator import RedisAccumulator
 from pipeline.sql_merge import FlushResult
 from pipeline.storage_mongo import MongoStorage
 from pipeline.storage_sql import SQLStorage

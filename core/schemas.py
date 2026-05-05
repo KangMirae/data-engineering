@@ -1,32 +1,83 @@
 # core/schemas.py
 import re
-from typing import Optional
-from pydantic import BaseModel, ConfigDict, field_validator, model_validator
+from typing import Any, Optional
+
+from email_validator import EmailNotValidError, validate_email
+from pydantic import BaseModel, ConfigDict, ValidationInfo, field_validator, model_validator
+
+from core.person_validation import validate_person_name_fragment
+from core.utils import normalize_passport, normalize_sex_mf
+
+
+def _optional_rfc_email(value: str | None, field_label: str) -> str | None:
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return None
+    if not isinstance(value, str):
+        return value  # type: ignore[return-value]
+    v = value.strip().lower()
+    try:
+        validate_email(v, check_deliverability=False)
+    except EmailNotValidError as e:
+        raise ValueError(f"{field_label}: {e}") from e
+    return v
 
 
 class PersonalData(BaseModel):
     model_config = ConfigDict(extra="allow")
     name: Optional[str] = None
     last_name: Optional[str] = None
-    sex: Optional[str] = None          # cleaner: array → string
+    sex: Optional[str] = None  # cleaner: array → string
     telfnumber: Optional[str] = None
     passport: Optional[str] = None
     email: Optional[str] = None
 
     @field_validator("sex", mode="before")
     @classmethod
-    def clean_sex(cls, v):
+    def clean_sex(cls, v: Any) -> Any:
         """Converts ['male'] or ['female'] array to plain string."""
         if isinstance(v, list):
             return v[0] if v else None
         return v
 
+    @field_validator("sex", mode="after")
+    @classmethod
+    def sex_normalize_mf(cls, v: Any) -> Any:
+        """Store only M / F / unset (legacy male/female strings normalized)."""
+        if v is None or (isinstance(v, str) and not v.strip()):
+            return None
+        return normalize_sex_mf(v)
+
     @field_validator("name", "last_name", "email", mode="before")
     @classmethod
-    def strip_whitespace(cls, v):
+    def strip_whitespace(cls, v: Any) -> Any:
         if isinstance(v, str):
             return v.strip()
         return v
+
+    @field_validator("passport", mode="before")
+    @classmethod
+    def normalize_passport_field(cls, v: Any) -> Any:
+        if v is None or v == "":
+            return None
+        if not isinstance(v, str):
+            return v
+        raw = v.strip()
+        n = normalize_passport(raw)
+        if raw and not n:
+            raise ValueError("passport: no valid characters after normalization")
+        if n and len(n) > 50:
+            raise ValueError("passport: exceeds maximum length (50)")
+        return n
+
+    @field_validator("name", "last_name", mode="after")
+    @classmethod
+    def validate_person_names(cls, v: Optional[str], info: ValidationInfo) -> Optional[str]:
+        return validate_person_name_fragment(v, info.field_name)
+
+    @field_validator("email", mode="after")
+    @classmethod
+    def validate_email_rfc(cls, v: Optional[str]) -> Optional[str]:
+        return _optional_rfc_email(v, "email")
 
 
 class LocationData(BaseModel):
@@ -36,6 +87,19 @@ class LocationData(BaseModel):
     city: Optional[str] = None
     address: Optional[str] = None
 
+    @field_validator("fullname", "city", "address", mode="before")
+    @classmethod
+    def strip_location_strings(cls, v: Any) -> Any:
+        if isinstance(v, str):
+            s = v.strip()
+            return s or None
+        return v
+
+    @field_validator("fullname", mode="after")
+    @classmethod
+    def validate_fullname_person(cls, v: Optional[str]) -> Optional[str]:
+        return validate_person_name_fragment(v, "fullname")
+
 
 class ProfessionalData(BaseModel):
     model_config = ConfigDict(extra="allow")
@@ -43,7 +107,7 @@ class ProfessionalData(BaseModel):
     fullname: Optional[str] = None
     company: Optional[str] = None
     job: Optional[str] = None
-    company_address: Optional[str] = None   # normalized: space → underscore
+    company_address: Optional[str] = None  # normalized: space → underscore
     company_telfnumber: Optional[str] = None
     company_email: Optional[str] = None
 
@@ -55,18 +119,36 @@ class ProfessionalData(BaseModel):
         e.g. 'company adress' → 'company_address'
              'company e-mail' → 'company_email'
         """
-        normalized = {}
+        normalized: dict = {}
         mapping = {
-            "company adress":     "company_address",
-            "company address":    "company_address",
+            "company adress": "company_address",
+            "company address": "company_address",
             "company telfnumber": "company_telfnumber",
-            "company e-mail":     "company_email",
-            "e-mail":             "company_email",
+            "company e-mail": "company_email",
+            "e-mail": "company_email",
         }
         for key, value in values.items():
             clean_key = mapping.get(key, key)
             normalized[clean_key] = value
         return normalized
+
+    @field_validator("fullname", "company", "job", "company_address", "company_telfnumber", "company_email", mode="before")
+    @classmethod
+    def strip_professional_strings(cls, v: Any) -> Any:
+        if isinstance(v, str):
+            s = v.strip()
+            return s or None
+        return v
+
+    @field_validator("fullname", mode="after")
+    @classmethod
+    def validate_fullname_person(cls, v: Optional[str]) -> Optional[str]:
+        return validate_person_name_fragment(v, "fullname")
+
+    @field_validator("company_email", mode="after")
+    @classmethod
+    def validate_company_email_rfc(cls, v: Optional[str]) -> Optional[str]:
+        return _optional_rfc_email(v, "company_email")
 
 
 class BankData(BaseModel):
@@ -74,30 +156,42 @@ class BankData(BaseModel):
 
     passport: Optional[str] = None
     iban: Optional[str] = None
-    salary: Optional[float] = None     # cleaner: string → float
+    salary: Optional[float] = None  # cleaner: string → float
+
+    @field_validator("passport", mode="before")
+    @classmethod
+    def normalize_passport_field(cls, v: Any) -> Any:
+        if v is None or v == "":
+            return None
+        if not isinstance(v, str):
+            return v
+        raw = v.strip()
+        n = normalize_passport(raw)
+        if raw and not n:
+            raise ValueError("passport: no valid characters after normalization")
+        if n and len(n) > 50:
+            raise ValueError("passport: exceeds maximum length (50)")
+        return n
 
     @field_validator("salary", mode="before")
     @classmethod
-    def clean_salary(cls, v):
+    def clean_salary(cls, v: Any) -> Any:
         if v is None:
             return None
         if isinstance(v, (int, float)):
             return float(v)
         if isinstance(v, str):
             cleaned = re.sub(r"[^\d.,]", "", v)
-            
-            # Formato europeo: 65.000,00 (punto=miles, coma=decimal)
+
             if "," in cleaned and "." in cleaned:
                 cleaned = cleaned.replace(".", "").replace(",", ".")
-            # Formato americano: 75,000 (coma=miles, sin decimal)
-            # Detectar: coma existe, no hay punto, y hay exactamente 3 dígitos tras la coma
             elif "," in cleaned and "." not in cleaned:
                 parts = cleaned.split(",")
                 if len(parts) == 2 and len(parts[1]) == 3:
-                    cleaned = cleaned.replace(",", "")  # es separador de miles
+                    cleaned = cleaned.replace(",", "")
                 else:
-                    cleaned = cleaned.replace(",", ".")  # es separador decimal
-            
+                    cleaned = cleaned.replace(",", ".")
+
             try:
                 return float(cleaned)
             except ValueError:
@@ -106,7 +200,7 @@ class BankData(BaseModel):
 
     @field_validator("iban", mode="before")
     @classmethod
-    def normalize_iban(cls, v):
+    def normalize_iban(cls, v: Any) -> Any:
         """Accepts both 'IBAN' and 'iban' field content."""
         if isinstance(v, str):
             return v.strip().upper()
@@ -141,6 +235,7 @@ class EmployeeProfile(BaseModel):
     Final unified profile. Used for PostgreSQL serialization.
     All domains optional — profile grows as fragments arrive.
     """
+
     model_config = ConfigDict(extra="allow")
 
     passport: str
@@ -151,6 +246,19 @@ class EmployeeProfile(BaseModel):
     net_data: Optional[NetData] = None
     unmapped_data: Optional[dict] = None
     is_complete: bool = False
+
+    @field_validator("passport", mode="before")
+    @classmethod
+    def normalize_profile_passport(cls, v: Any) -> Any:
+        if not isinstance(v, str):
+            return v
+        raw = v.strip()
+        n = normalize_passport(raw)
+        if not n:
+            raise ValueError("passport: required and must contain valid characters after normalization")
+        if len(n) > 50:
+            raise ValueError("passport: exceeds maximum length (50)")
+        return n
 
     @property
     def completeness_score(self) -> float:

@@ -19,6 +19,7 @@ from django.contrib import admin
 from django.urls import include, path
 
 urlpatterns = [
+    path("django-jsonform/", include("django_jsonform.urls")),
     path("admin/", admin.site.urls),
     path("api/v1/", include("hr_system.urls_api")),
     path("", include("hr_system.urls")),

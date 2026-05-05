@@ -191,6 +191,19 @@ Regla:
 El matching se realiza solo con exact match sobre valores normalizados.
 ```
 
+### 3.6.1 Validación de formato obligatoria (determinista, sin fuzzy)
+
+Además de la normalización de la tabla anterior, los modelos Pydantic (`PersonalData`, `LocationData`, `ProfessionalData`, etc.) aplican **reglas fijas** antes de escribir en Redis/PostgreSQL. La misma validación se aplica al guardar desde **Django Admin** sobre los JSONB de dominio, para que RRHH no pueda introducir datos que el pipeline rechazaría.
+
+| Regla | Comportamiento |
+| ----- | -------------- |
+| `email`, `company_email` | Tras `trim` (y `lowercase` donde ya aplica la política), debe cumplir sintaxis RFC vía `email-validator`; si no, error de validación. |
+| `name`, `last_name`, `fullname` (datos de persona) | Solo caracteres Unicode de letra (categoría `L*`), espacio, guion (`-`) y apóstrofe (`'` / `’`); cualquier otro símbolo (p. ej. paréntesis o `@` en el nombre) → error. **No** es coincidencia aproximada: es un conjunto de caracteres permitidos explícito. |
+| `sex` | Solo `M` / `F` o vacío; cadenas legadas `male` / `female` (o listas de un elemento equivalentes) se normalizan a `M` / `F`. Otros valores → error. |
+| `passport` | **No** se impone un patrón MRZ fijo por país. Tras la normalización de la tabla (solo `[A-Z0-9]`), debe quedar al menos un carácter y no superar la longitud máxima de la columna (`VARCHAR(50)`). |
+
+Si la validación falla en la ingesta: `processing_status = failed`, `error_code = VALIDATION_ERROR`, `error_details` con el motivo. En Admin: el formulario muestra el error y **no** persiste el cambio hasta que los datos cumplan el esquema.
+
 ## 3.7 Prohibición de fuzzy matching
 
 No se usa fuzzy matching bajo ninguna circunstancia.
