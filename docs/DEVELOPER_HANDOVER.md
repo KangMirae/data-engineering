@@ -7,6 +7,7 @@ This document is the **primary handover guide** for engineers taking over the re
 | [DataProcessingPrinciples.md](../DataProcessingPrinciples.md) | **Non-negotiable data rules** (identity chain, sensitive fields, idempotency). |
 | [ARQUITECTURA_SOLUCION.md](ARQUITECTURA_SOLUCION.md) | Spanish architecture / design decisions (slides, stakeholders). |
 | [README.md](../README.md) | End-to-end **runbook** (Spanish) for evaluators and local setup. |
+| [PROYECTO_TREE_MAP.md](PROYECTO_TREE_MAP.md) | Detailed repository tree and responsibilities by folder/file. |
 
 **All new inline comments and docstrings in source code must be written in English** (team convention for maintainability).
 
@@ -22,6 +23,7 @@ This document is the **primary handover guide** for engineers taking over the re
 6. **Flushes** validated employee states to **PostgreSQL** via **micro-batches** (50 rows or 1 second — `pipeline/sql_merge.py`).
 7. Exposes **Django Admin** (full data for HR, including orphan reprocessing entry points) and **read-only masked REST** for safer integration.
 8. Reprocessing guards are enforced in service layer: at least one filter for bulk runs, max date span, and chunked processing (500 per cycle).
+9. Manual reprocessing includes deterministic fallback against PostgreSQL bridge keys (unique `normalized_fullname` / `normalized_address`) when Redis bridge keys are unavailable.
 
 **Single rule of thumb:** if a change conflicts with `DataProcessingPrinciples.md`, the change is wrong unless stakeholders amend the principles first.
 
@@ -122,6 +124,7 @@ Unknown-value policy note:
 - [ ] Confirm Prometheus scrapes the pipeline metrics port documented in `monitoring/prometheus.yml`.
 - [ ] Run full `pytest` in CI on every change to `pipeline/` or `core/`.
 - [ ] Validate Django Admin orphan reprocessing (`Reprocess selected` / `Reprocess filtered`) works for staff users and increments `retry_count`.
+- [ ] Validate orphan reprocessing sorting (`created_at`, `retry_count`, `domain`, `orphan_reason`, `orphan_type`) and pagination keep filter context across navigation/actions.
 - [ ] Validate stale `pending` rows are promoted to `orphan` and mirrored to `logs/orphans.json`.
 - [ ] Validate cross-store reconciliation repairs Mongo statuses to `matched` when `source_ids` already confirm PostgreSQL persistence.
 - [ ] Review `DataProcessingPrinciples.md` for any process change (reconciliation jobs, reprocessing UI) not yet implemented in code.
