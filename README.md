@@ -255,6 +255,7 @@ Usa `DJANGO_SETTINGS_MODULE=config.settings_test` definido en `pyproject.toml` (
 | Kafka no conecta desde el host | Usar `KAFKA_BOOTSTRAP_SERVERS=localhost:29092` (no `9092` del listener interno). |
 | Django no conecta a Postgres | Comprobar `POSTGRES_HOST=localhost`, credenciales iguales que en Compose, contenedor `postgres` en ejecución. |
 | Mongo auth failed | `MONGO_USER` / `MONGO_PASSWORD` deben coincidir con `MONGO_INITDB_ROOT_*` del servicio `mongodb` en Compose. |
+| `fullname` llega con `Dr(a).` / `Mr` en PostgreSQL | El pipeline actual canoniza `fullname`/`name`/`last_name` antes de acumular en Redis (se eliminan tratamientos iniciales por lista fija). Si ves filas antiguas con título, requieren reprocesamiento para actualizar estado procesado. |
 
 ---
 

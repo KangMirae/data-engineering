@@ -12,7 +12,12 @@ from loguru import logger
 
 from core.database import get_redis_client
 from core.domain_buckets import validate_classified_buckets
-from core.utils import normalize_address, normalize_fullname, normalize_passport
+from core.utils import (
+    normalize_address,
+    normalize_fullname,
+    normalize_passport,
+    strip_leading_honorific_prefixes,
+)
 from pipeline.redis_identity import IdentityResolver
 
 # 30 minutes — must match the temporary Redis contract in DataProcessingPrinciples.md / AGENTS.md.
@@ -57,6 +62,26 @@ class RedisAccumulator:
             domain = FIELD_DOMAIN_MAP.get(field, "unmapped_data")
             buckets.setdefault(domain, {})[field] = value
         return buckets
+
+    def _canonicalize_fragment(self, fragment: dict) -> dict:
+        """
+        Normalize person-name fields before Redis/domain accumulation.
+
+        Raw Mongo payload remains untouched; this affects only staged/processed state that
+        will eventually flow into PostgreSQL.
+        """
+        out = dict(fragment)
+        for key in ("fullname", "name", "last_name"):
+            val = out.get(key)
+            if not isinstance(val, str):
+                continue
+            s = val.strip()
+            if not s:
+                out[key] = None
+                continue
+            stripped = strip_leading_honorific_prefixes(s)
+            out[key] = stripped.strip() if stripped.strip() else None
+        return out
 
     def _domains_key(self, passport: str) -> str:
         np = normalize_passport(passport) or passport
@@ -153,31 +178,32 @@ class RedisAccumulator:
         Returns normalized passport string when the fragment can be tied to an employee
         candidate; ``None`` if the fragment stays pending (soft orphan path handled upstream).
         """
-        self.resolver.register_identity_bridges(fragment)
+        canonical_fragment = self._canonicalize_fragment(fragment)
+        self.resolver.register_identity_bridges(canonical_fragment)
 
-        name = fragment.get("name")
-        last_name = fragment.get("last_name")
-        fullname = fragment.get("fullname")
+        name = canonical_fragment.get("name")
+        last_name = canonical_fragment.get("last_name")
+        fullname = canonical_fragment.get("fullname")
 
         if not fullname and name and last_name and len(str(last_name).strip()) > 3:
             fullname = f"{name} {last_name}"
 
-        if fullname and fragment.get("passport"):
+        if fullname and canonical_fragment.get("passport"):
             self._retry_pending_by_name(fullname)
 
-        if fragment.get("address") and fragment.get("fullname"):
-            self._retry_pending_fragments(str(fragment.get("address")))
+        if canonical_fragment.get("address") and canonical_fragment.get("fullname"):
+            self._retry_pending_fragments(str(canonical_fragment.get("address")))
 
-        passport = self.resolver.resolve_passport(fragment)
+        passport = self.resolver.resolve_passport(canonical_fragment)
 
         if not passport:
-            if fragment.get("fullname"):
-                self._save_pending_by_name(fragment)
+            if canonical_fragment.get("fullname"):
+                self._save_pending_by_name(canonical_fragment)
             else:
-                self._save_pending_fragment(fragment)
+                self._save_pending_fragment(canonical_fragment)
             return None
 
-        self._accumulate(passport, fragment)
+        self._accumulate(passport, canonical_fragment)
         return passport
 
     def get_serialized_state(self, passport: str) -> dict:

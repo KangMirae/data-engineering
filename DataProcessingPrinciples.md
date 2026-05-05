@@ -180,10 +180,20 @@ Toda comparación de identidad se realiza después de normalización.
 | Campo             | Normalización                                                              |
 | ----------------- | -------------------------------------------------------------------------- |
 | `passport`        | `uppercase`, `trim`, eliminar todo excepto `[A-Z0-9]`                      |
-| `fullname`        | `lowercase`, `trim`, eliminar espacios redundantes y caracteres especiales |
-| `address`         | `lowercase`, `trim`, eliminar espacios redundantes y caracteres especiales |
+| `fullname`        | Tras el paso de honoríficos (véase 3.6.0), `lowercase`, `trim`, eliminar espacios redundantes y caracteres especiales |
+| `address`         | `lowercase`, `trim`, eliminar espacios redundantes y caracteres especiales (**sin** eliminar honoríficos de persona: evita alterar topónimos tipo «Calle Doctor …») |
 | `email`           | `lowercase`, `trim`                                                        |
 | nombres de campos | `lowercase`, espacios convertidos a `_`                                    |
+
+### 3.6.0 Tratamientos y honoríficos en `fullname` (lista fija, determinista)
+
+Antes de la validación de caracteres del nombre y antes de la normalización de la tabla para `fullname`, se eliminan **solo** los tokens iniciales que, tras quitar puntuación y paréntesis y comparar en minúsculas solo con letras ASCII, coincidan con la lista fija implementada en código (`FULLNAME_LEADING_HONORIFICS` en `core/utils.py`). Ejemplos: `Mr.`, `Mrs`, `Ms`, `Dr.`, `Dr(a).` / `Dra.`, `Sr.`, `Sra.`, `Srta.`, `Prof.`, `Ing.`, `Lic.`, etc., según esa lista.
+
+* Se aplica **Unicode NFKC** y normalización de espacios (incl. NBSP) antes de tokenizar; tratamientos pegados al nombre sin espacio (`Mr.Charles`, `MrCharles`, `drenzo` → `Enzo`) siguen reglas **deterministas** de frontera: títulos cortos (`mr`, `dr`, `sra`, …) sin separador visible solo se retiran si el resto es alfabético y, en minúsculas «pegadas», tiene **al menos cuatro letras** (evita trocear palabras tipo «drug» en `dr` + `ug`); títulos más largos (`prof`, `ing`, …) exigen punto/guion o mayúscula inicial del nombre (no se despoja «profiling»).
+* Los campos `PersonalData.name` y `PersonalData.last_name` usan **la misma eliminación inicial de honoríficos**, para el caso en que el productor incluya «Mr …» solo en `name`.
+* **No** se infiere `sex` a partir de «Mr» / «Mrs» / «Ms» u otros tratamientos.
+* **No** es fuzzy matching: es coincidencia exacta de token frente a un conjunto cerrado documentado en código.
+* Los mensajes **raw** en MongoDB no se reescriben; el valor curado almacenado en dominios Location/Professional y las claves `normalized_fullname` reflejan el `fullname` ya sin esos prefijos iniciales.
 
 Regla:
 

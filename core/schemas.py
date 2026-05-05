@@ -14,7 +14,7 @@ from email_validator import EmailNotValidError, validate_email
 from pydantic import BaseModel, ConfigDict, ValidationInfo, field_validator, model_validator
 
 from core.person_validation import validate_person_name_fragment
-from core.utils import normalize_passport, normalize_sex_mf
+from core.utils import normalize_passport, normalize_sex_mf, strip_leading_honorific_prefixes
 
 
 def _optional_rfc_email(value: str | None, field_label: str) -> str | None:
@@ -55,11 +55,23 @@ class PersonalData(BaseModel):
             return None
         return normalize_sex_mf(v)
 
-    @field_validator("name", "last_name", "email", mode="before")
+    @field_validator("name", "last_name", mode="before")
     @classmethod
-    def strip_whitespace(cls, v: Any) -> Any:
+    def strip_person_name_honorifics(cls, v: Any) -> Any:
+        """Same leading-title rules as ``fullname`` (e.g. producer puts ``Mr Charles`` entirely in ``name``)."""
         if isinstance(v, str):
-            return v.strip()
+            if not v.strip():
+                return None
+            stripped = strip_leading_honorific_prefixes(v)
+            return stripped if stripped.strip() else None
+        return v
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def strip_whitespace_email(cls, v: Any) -> Any:
+        if isinstance(v, str):
+            s = v.strip()
+            return s or None
         return v
 
     @field_validator("passport", mode="before")
@@ -95,7 +107,18 @@ class LocationData(BaseModel):
     city: Optional[str] = None
     address: Optional[str] = None
 
-    @field_validator("fullname", "city", "address", mode="before")
+    @field_validator("fullname", mode="before")
+    @classmethod
+    def strip_fullname_prefixes(cls, v: Any) -> Any:
+        if isinstance(v, str):
+            s = v.strip()
+            if not s:
+                return None
+            rest = strip_leading_honorific_prefixes(s)
+            return rest.strip() if rest.strip() else None
+        return v
+
+    @field_validator("city", "address", mode="before")
     @classmethod
     def strip_location_strings(cls, v: Any) -> Any:
         if isinstance(v, str):
@@ -140,7 +163,18 @@ class ProfessionalData(BaseModel):
             normalized[clean_key] = value
         return normalized
 
-    @field_validator("fullname", "company", "job", "company_address", "company_telfnumber", "company_email", mode="before")
+    @field_validator("fullname", mode="before")
+    @classmethod
+    def strip_fullname_prefixes_prof(cls, v: Any) -> Any:
+        if isinstance(v, str):
+            s = v.strip()
+            if not s:
+                return None
+            rest = strip_leading_honorific_prefixes(s)
+            return rest.strip() if rest.strip() else None
+        return v
+
+    @field_validator("company", "job", "company_address", "company_telfnumber", "company_email", mode="before")
     @classmethod
     def strip_professional_strings(cls, v: Any) -> Any:
         if isinstance(v, str):

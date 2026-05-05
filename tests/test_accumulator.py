@@ -97,6 +97,24 @@ class TestOutOfOrderResolution:
         assert "location_data" in domains
         assert "personal_data" in domains
 
+    def test_honorific_fullname_is_stripped_before_state_store(self, patch_redis):
+        acc = RedisAccumulator()
+        result = acc.process_fragment(
+            {"passport": "AB123456", "fullname": "Dr(a). Francisco", "city": "Madrid"}
+        )
+        assert result == "AB123456"
+        state = acc.get_serialized_state("AB123456")
+        assert state["location_data"]["fullname"] == "Francisco"
+
+    def test_personal_name_honorific_stripped_before_state_store(self, patch_redis):
+        acc = RedisAccumulator()
+        result = acc.process_fragment(
+            {"passport": "AB123456", "name": "Mr Mohammed", "last_name": "Ali"}
+        )
+        assert result == "AB123456"
+        state = acc.get_serialized_state("AB123456")
+        assert state["personal_data"]["name"] == "Mohammed"
+
     def test_all_fragments_out_of_order(
         self, patch_redis,
         personal_fragment, location_fragment,

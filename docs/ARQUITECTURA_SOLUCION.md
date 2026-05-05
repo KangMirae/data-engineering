@@ -99,6 +99,7 @@ Incluye processing_status, orphan_*, error_*, claves normalizadas
 
 * Ensamblaje temporal
 * No es fuente de verdad
+* Antes de acumular en Redis, el pipeline canoniza `fullname`/`name`/`last_name` y elimina tratamientos iniciales (`Mr`, `Dr(a).`, etc.) con lista fija en `core/utils.py`; este estado curado es el que luego fluye a PostgreSQL.
 
 ### 6.2 TTL
 

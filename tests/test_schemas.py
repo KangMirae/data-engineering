@@ -59,9 +59,16 @@ class TestPersonalDataCleaner:
         with pytest.raises(ValidationError):
             PersonalData(email="not-an-email")
 
-    def test_name_with_punctuation_rejected(self):
+    def test_name_disallowed_symbols_still_rejected(self):
+        """Honorific stripping does not allow arbitrary punctuation in person name fields."""
         with pytest.raises(ValidationError):
-            PersonalData(name="Dr(a).", last_name="Smith")
+            PersonalData(name="No@Name", last_name="Smith")
+
+    def test_name_honorific_only_strips_to_none(self):
+        """``Dr(a).`` alone was invalid before; leading titles are removed and name may be empty."""
+        p = PersonalData(name="Sr. Dr.", last_name="Smith", passport="AB123456")
+        assert p.name is None
+        assert p.last_name == "Smith"
 
     def test_location_fullname_invalid_rejected(self):
         with pytest.raises(ValidationError):

@@ -17,9 +17,10 @@ This document is the **primary handover guide** for engineers taking over the re
 1. **Consumes** Kafka messages (at-least-once).
 2. **Persists every payload** to MongoDB `hr_pro.raw_messages` with a unique `(topic, partition, offset)` before downstream processing.
 3. **Classifies** fields into domain buckets, **normalizes** bridge keys, **validates** with Pydantic (`core/schemas.py`).
-4. **Stages** merged fragments in **Redis** (TTL 30 minutes — see `TTL_SECONDS` in `pipeline/redis_*.py`; align with principles doc).
-5. **Flushes** validated employee states to **PostgreSQL** via **micro-batches** (50 rows or 1 second — `pipeline/sql_merge.py`).
-6. Exposes **Django Admin** (full data for HR) and **read-only masked REST** for safer integration.
+4. Canonicalizes person-name fields (`fullname`, `name`, `last_name`) before Redis accumulation (leading honorifics removed by fixed list in `core/utils.py`).
+5. **Stages** merged fragments in **Redis** (TTL 30 minutes — see `TTL_SECONDS` in `pipeline/redis_*.py`; align with principles doc).
+6. **Flushes** validated employee states to **PostgreSQL** via **micro-batches** (50 rows or 1 second — `pipeline/sql_merge.py`).
+7. Exposes **Django Admin** (full data for HR) and **read-only masked REST** for safer integration.
 
 **Single rule of thumb:** if a change conflicts with `DataProcessingPrinciples.md`, the change is wrong unless stakeholders amend the principles first.
 
@@ -55,7 +56,7 @@ This document is the **primary handover guide** for engineers taking over the re
 2. `MongoStorage.insert_raw(...)` — on duplicate coordinate, increment metric and **skip** further work (idempotent).
 3. If no identity anchor fields → Mongo `orphan` / `hard_orphan` / `no_anchor_key`.
 4. `RedisAccumulator.classify_fragment` + `validate_classified_buckets` — on failure → Mongo `failed` / `VALIDATION_ERROR`, **no** SQL.
-5. `RedisAccumulator.process_fragment` resolves passport via Redis bridges + pending queues.
+5. `RedisAccumulator.process_fragment` canonicalizes person-name fields and resolves passport via Redis bridges + pending queues.
 6. On resolved passport → `SQLStorage.enqueue_save` + periodic `tick_flush` on idle polls → Postgres UPSERT + optional `DataConflict` rows.
 
 ### 3.2 Django vs pipeline
@@ -70,6 +71,7 @@ This document is the **primary handover guide** for engineers taking over the re
 | Goal | Suggested approach |
 |------|---------------------|
 | New Kafka field → existing domain | Add mapping in `FIELD_DOMAIN_MAP` (`redis_accumulator.py`); extend Pydantic model in `core/schemas.py`; add tests. |
+| New courteous / professional prefix for `fullname` | Extend `FULLNAME_LEADING_HONORIFICS` in `core/utils.py` and document in `DataProcessingPrinciples.md` §3.6.0; do **not** apply the same list to `normalize_address` (street names). |
 | New domain | New model in `schemas.py`, wire into `validate_classified_buckets`, JSONField on `Employee` + migration + `json_schemas.py` widget schema. |
 | New Admin filter | `filters.py` + register on ViewSet if exposed on API. |
 | Observability | Extend `pipeline/processor.py` counters; update `monitoring/prometheus.yml`. |
