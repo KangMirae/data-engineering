@@ -1,0 +1,16 @@
+# HR pipeline worker (issue #14)
+FROM python:3.12-slim-bookworm
+
+RUN pip install --no-cache-dir uv
+
+WORKDIR /app
+ENV PYTHONUNBUFFERED=1
+ENV PYTHONPATH=/app:/app/backend
+
+COPY pyproject.toml uv.lock ./
+RUN uv sync --frozen --no-dev
+
+COPY . .
+
+EXPOSE 8000
+CMD ["uv", "run", "python", "-m", "pipeline.main"]

@@ -9,8 +9,7 @@ scrape_configs:
     static_configs:
       - targets: ['localhost:9090']
 
-  # 2. data pipeline monitoring
-  # (use host.docker.internal to access the host machine from within the Docker container)
+  # 2. Pipeline metrics (Compose service name; for host-run pipeline use host.docker.internal:8000)
   - job_name: 'hr-pro-pipeline'
     static_configs:
-      - targets: ['host.docker.internal:8000']
+      - targets: ['pipeline:8000']

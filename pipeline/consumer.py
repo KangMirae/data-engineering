@@ -282,8 +282,13 @@ class BufferedRawIngestor:
             logger.info("Ingestor stopped.")
 
 
-if __name__ == "__main__":
+def run_ingestor_forever() -> None:
+    """Run the Kafka ingestor until SIGINT/SIGTERM (issue #14 entry point)."""
     ingestor = BufferedRawIngestor()
     signal.signal(signal.SIGINT, ingestor.stop)
     signal.signal(signal.SIGTERM, ingestor.stop)
     ingestor.start()
+
+
+if __name__ == "__main__":
+    run_ingestor_forever()

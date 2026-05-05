@@ -31,4 +31,5 @@ def run_processor() -> None:
 
 
 if __name__ == "__main__":
+    # Metrics-only dev server. Full stack: uv run python -m pipeline.main
     run_processor()
