@@ -2,7 +2,7 @@ from django.contrib import admin
 
 from core.utils import mask_passport
 
-from .models import Employee
+from .models import DataConflict, Employee
 
 
 @admin.register(Employee)
@@ -75,3 +75,24 @@ class EmployeeAdmin(admin.ModelAdmin):
             obj.net_data,
         ]
         return all(bool(d) for d in domains)
+
+
+@admin.register(DataConflict)
+class DataConflictAdmin(admin.ModelAdmin):
+    list_display = (
+        "id",
+        "employee",
+        "field_name",
+        "status",
+        "source_mongo_id",
+        "created_at",
+    )
+    list_filter = ("status", "field_name")
+    readonly_fields = (
+        "field_name",
+        "old_value",
+        "new_value",
+        "source_mongo_id",
+        "source_domain",
+        "created_at",
+    )

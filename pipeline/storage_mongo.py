@@ -15,6 +15,7 @@ class RawInsertResult:
 
     mongo_id: str | None
     duplicate_kafka: bool
+    created_at: datetime | None = None
 
 
 class MongoStorage:
@@ -98,7 +99,11 @@ class MongoStorage:
         }
         try:
             res = self.collection.insert_one(document)
-            return RawInsertResult(mongo_id=str(res.inserted_id), duplicate_kafka=False)
+            return RawInsertResult(
+                mongo_id=str(res.inserted_id),
+                duplicate_kafka=False,
+                created_at=now,
+            )
         except DuplicateKeyError:
             logger.warning(
                 "Duplicate Kafka coordinate ignored",
@@ -142,3 +147,14 @@ class MongoStorage:
             self.collection.update_one({"_id": ObjectId(mongo_id)}, {"$set": fields})
         except Exception as e:
             logger.error(f"MongoDB status update failed for {mongo_id}: {e}")
+
+    def get_processing_status(self, mongo_id: str) -> str | None:
+        try:
+            doc = self.collection.find_one(
+                {"_id": ObjectId(mongo_id)},
+                {"processing_status": 1},
+            )
+            return doc.get("processing_status") if doc else None
+        except Exception as e:
+            logger.error(f"MongoDB read failed for {mongo_id}: {e}")
+            return None

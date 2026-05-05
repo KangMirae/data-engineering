@@ -59,3 +59,31 @@ class Employee(models.Model):
 
     def __str__(self):
         return self.fullname or self.passport or f"Unknown-{self.id}"
+
+
+class DataConflict(models.Model):
+    """Sensitive-field (iban, salary) conflicts pending HR review."""
+
+    employee = models.ForeignKey(
+        Employee,
+        on_delete=models.CASCADE,
+        related_name="data_conflicts",
+    )
+    field_name = models.CharField(max_length=100)
+    old_value = models.TextField(null=True, blank=True)
+    new_value = models.TextField(null=True, blank=True)
+    source_mongo_id = models.CharField(max_length=50, null=True, blank=True)
+    source_domain = models.CharField(max_length=50, null=True, blank=True)
+    status = models.CharField(max_length=50, default="pending")
+    resolution = models.CharField(max_length=50, null=True, blank=True)
+    resolved_by = models.CharField(max_length=100, null=True, blank=True)
+    resolved_at = models.DateTimeField(null=True, blank=True)
+    resolution_history = models.JSONField(default=list, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "data_conflicts"
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.field_name} ({self.status}) #{self.id}"

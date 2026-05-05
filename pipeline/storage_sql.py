@@ -1,11 +1,32 @@
 # pipeline/storage_sql.py
+"""
+PostgreSQL persistence: micro-batched UPSERT (50 rows or 1s), merge rules,
+sensitive-field conflicts (issue #13).
+"""
+from __future__ import annotations
+
 import os
 import sys
+import threading
+import time
+from datetime import datetime, timezone
 from pathlib import Path
 
+from django.db import OperationalError, transaction
 from loguru import logger
 
-from core.utils import mask_passport, normalize_address, normalize_fullname, normalize_passport
+from core.utils import mask_passport, normalize_passport
+from pipeline.sql_merge import (
+    BATCH_MAX_AGE_SEC,
+    BATCH_SIZE,
+    FlushResult,
+    PendingUpsert,
+    derive_display_fields,
+    merge_one_item_into_state,
+    normalize_bank_dict,
+)
+
+__all__ = ["SQLStorage", "MicroBatchWriter", "FlushResult"]
 
 _django_ready = False
 
@@ -26,92 +47,201 @@ def _configure_django() -> None:
     _django_ready = True
 
 
-def _merge_jsonb(existing: dict | None, incoming: dict | None) -> dict:
-    """Shallow merge: incoming None does not clobber existing non-None."""
-    out = dict(existing or {})
-    for k, v in (incoming or {}).items():
-        if v is None:
-            continue
-        cur = out.get(k)
-        if cur is None:
-            out[k] = v
-    return out
+def _employee_model_to_state(emp) -> dict:
+    return {
+        "passport": emp.passport,
+        "fullname": emp.fullname,
+        "normalized_fullname": emp.normalized_fullname,
+        "normalized_address": emp.normalized_address,
+        "personal_data": dict(emp.personal_data or {}),
+        "location_data": dict(emp.location_data or {}),
+        "professional_data": dict(emp.professional_data or {}),
+        "bank_data": normalize_bank_dict(dict(emp.bank_data or {})),
+        "net_data": dict(emp.net_data or {}),
+        "unmapped_data": dict(emp.unmapped_data or {}),
+        "source_ids": list(emp.source_ids or []),
+        "source_timestamps": dict(emp.source_timestamps or {}),
+        "has_pending_conflicts": bool(emp.has_pending_conflicts),
+    }
 
 
-def _append_source_id(existing_ids, mongo_id: str | None) -> list:
-    if not mongo_id:
-        return list(existing_ids or [])
-    merged = list(existing_ids or [])
-    if mongo_id not in merged:
-        merged.append(mongo_id)
-    return merged
+class MicroBatchWriter:
+    """Buffers UPSERT operations; flush at 50 items or 1s age (AGENTS §3.9)."""
+
+    def __init__(self) -> None:
+        _configure_django()
+        self._lock = threading.Lock()
+        self._queue: list[PendingUpsert] = []
+        self._first_enqueued_monotonic: float | None = None
+
+    def enqueue(
+        self,
+        serialized_data: dict,
+        source_mongo_id: str,
+        source_created_at: datetime,
+    ) -> FlushResult | None:
+        raw_p = serialized_data.get("passport")
+        passport = normalize_passport(str(raw_p)) if raw_p else None
+        if not passport:
+            logger.warning("SQL batch: skip row without passport")
+            return None
+
+        if source_created_at.tzinfo is None:
+            source_created_at = source_created_at.replace(tzinfo=timezone.utc)
+
+        item = PendingUpsert(serialized_data, source_mongo_id, source_created_at)
+        batch: list[PendingUpsert] | None = None
+        with self._lock:
+            self._queue.append(item)
+            if self._first_enqueued_monotonic is None:
+                self._first_enqueued_monotonic = time.monotonic()
+            age = time.monotonic() - self._first_enqueued_monotonic
+            if len(self._queue) >= BATCH_SIZE or age >= BATCH_MAX_AGE_SEC:
+                batch = self._queue
+                self._queue = []
+                self._first_enqueued_monotonic = None
+
+        if batch:
+            return self._execute_batch_with_retries(batch)
+        return None
+
+    def tick_flush(self) -> FlushResult | None:
+        batch: list[PendingUpsert] | None = None
+        with self._lock:
+            if not self._queue or self._first_enqueued_monotonic is None:
+                return None
+            if time.monotonic() - self._first_enqueued_monotonic < BATCH_MAX_AGE_SEC:
+                return None
+            batch = self._queue
+            self._queue = []
+            self._first_enqueued_monotonic = None
+        return self._execute_batch_with_retries(batch) if batch else None
+
+    def flush_all(self) -> FlushResult | None:
+        with self._lock:
+            if not self._queue:
+                return None
+            batch = self._queue
+            self._queue = []
+            self._first_enqueued_monotonic = None
+        return self._execute_batch_with_retries(batch)
+
+    def _execute_batch_with_retries(self, batch: list[PendingUpsert]) -> FlushResult:
+        last_err: Exception | None = None
+        for attempt in range(3):
+            try:
+                return self._execute_batch(batch)
+            except OperationalError as e:
+                last_err = e
+                wait = 0.5 * (2**attempt)
+                logger.warning(
+                    f"SQL batch flush DB retry {attempt + 1}/3 after {e}; sleeping {wait}s"
+                )
+                time.sleep(wait)
+        logger.error(f"SQL batch flush failed after retries: {last_err}")
+        raise last_err if last_err else RuntimeError("batch failed")
+
+    def _execute_batch(self, batch: list[PendingUpsert]) -> FlushResult:
+        from hr_system.models import DataConflict, Employee
+
+        by_passport: dict[str, list[PendingUpsert]] = {}
+        for it in batch:
+            p = normalize_passport(str(it.serialized_data.get("passport")))
+            if not p:
+                continue
+            by_passport.setdefault(p, []).append(it)
+
+        out = FlushResult()
+        for passport, items in by_passport.items():
+            emp = Employee.objects.filter(passport=passport).first()
+            state = _employee_model_to_state(emp) if emp else {"passport": passport}
+            state.setdefault("personal_data", {})
+            state.setdefault("location_data", {})
+            state.setdefault("professional_data", {})
+            state.setdefault("bank_data", {})
+            state.setdefault("net_data", {})
+            state.setdefault("unmapped_data", {})
+            state.setdefault("source_ids", [])
+            state.setdefault("source_timestamps", {})
+
+            conflict_events: list[dict] = []
+            matched: set[str] = set()
+            conflict_ids: set[str] = set()
+
+            for it in sorted(items, key=lambda x: x.source_created_at):
+                ev = merge_one_item_into_state(
+                    state,
+                    it.serialized_data,
+                    it.source_created_at,
+                    it.source_mongo_id,
+                )
+                if ev:
+                    conflict_ids.add(it.source_mongo_id)
+                    conflict_events.extend(ev)
+                else:
+                    matched.add(it.source_mongo_id)
+
+            derive_display_fields(state)
+
+            had_prior = bool(emp and emp.has_pending_conflicts)
+            state["has_pending_conflicts"] = had_prior or bool(conflict_events)
+
+            with transaction.atomic():
+                obj, was_created = Employee.objects.update_or_create(
+                    passport=passport,
+                    defaults={
+                        "fullname": state.get("fullname"),
+                        "normalized_fullname": state.get("normalized_fullname"),
+                        "normalized_address": state.get("normalized_address"),
+                        "personal_data": state["personal_data"],
+                        "location_data": state["location_data"],
+                        "professional_data": state["professional_data"],
+                        "bank_data": state["bank_data"],
+                        "net_data": state["net_data"],
+                        "unmapped_data": state["unmapped_data"],
+                        "source_ids": state["source_ids"],
+                        "source_timestamps": state["source_timestamps"],
+                        "has_pending_conflicts": state["has_pending_conflicts"],
+                    },
+                )
+                for ev in conflict_events:
+                    DataConflict.objects.create(
+                        employee=obj,
+                        field_name=ev["field_name"],
+                        old_value=ev.get("old_value"),
+                        new_value=ev.get("new_value"),
+                        source_mongo_id=ev.get("source_mongo_id"),
+                        source_domain=ev.get("source_domain"),
+                        status="pending",
+                    )
+
+            out.matched_mongo_ids.extend(sorted(matched))
+            out.conflict_mongo_ids.extend(sorted(conflict_ids))
+
+            logger.info(
+                f"SQL batch: upsert employee {mask_passport(passport)} "
+                f"(created={was_created}, conflicts={len(conflict_events)})"
+            )
+
+        return out
 
 
 class SQLStorage:
-    """
-    Persists Redis-assembled state into PostgreSQL employees (single-row upsert).
-    Micro-batching / conflict workflow is deferred to issue #13.
-    """
+    """Facade over MicroBatchWriter (issue #13)."""
 
-    def __init__(self):
-        _configure_django()
-        from hr_system.models import Employee
+    def __init__(self) -> None:
+        self._writer = MicroBatchWriter()
 
-        self._Employee = Employee
+    def enqueue_save(
+        self,
+        serialized_data: dict,
+        source_mongo_id: str,
+        source_created_at: datetime,
+    ) -> FlushResult | None:
+        return self._writer.enqueue(serialized_data, source_mongo_id, source_created_at)
 
-    def save_entity_state(self, serialized_data: dict, *, source_mongo_id: str | None = None):
-        raw_passport = serialized_data.get("passport")
-        passport = normalize_passport(str(raw_passport)) if raw_passport else None
-        if not passport:
-            logger.warning("SQL Storage: missing passport after normalization, skip")
-            return
+    def tick_flush(self) -> FlushResult | None:
+        return self._writer.tick_flush()
 
-        personal = serialized_data.get("personal_data") or {}
-        location = serialized_data.get("location_data") or {}
-        professional = serialized_data.get("professional_data") or {}
-        bank = serialized_data.get("bank_data") or {}
-        net = serialized_data.get("net_data") or {}
-        unmapped = serialized_data.get("unmapped_data") or {}
-
-        display_fullname = location.get("fullname") or professional.get("fullname")
-        if not display_fullname and personal.get("name"):
-            ln = personal.get("last_name") or ""
-            display_fullname = f"{personal.get('name', '').strip()} {ln.strip()}".strip() or None
-
-        norm_fn = normalize_fullname(display_fullname) if display_fullname else None
-        norm_addr = normalize_address(location.get("address")) if location.get("address") else None
-
-        Employee = self._Employee
-        try:
-            existing = Employee.objects.filter(passport=passport).first()
-            if existing is None:
-                Employee.objects.create(
-                    passport=passport,
-                    fullname=display_fullname,
-                    normalized_fullname=norm_fn,
-                    normalized_address=norm_addr,
-                    personal_data=personal,
-                    location_data=location,
-                    professional_data=professional,
-                    bank_data=bank,
-                    net_data=net,
-                    unmapped_data=unmapped,
-                    source_ids=_append_source_id([], source_mongo_id),
-                )
-                logger.info(f"SQL Storage: created employee {mask_passport(passport)}")
-                return
-
-            existing.fullname = display_fullname or existing.fullname
-            existing.normalized_fullname = norm_fn or existing.normalized_fullname
-            existing.normalized_address = norm_addr or existing.normalized_address
-            existing.personal_data = _merge_jsonb(existing.personal_data, personal)
-            existing.location_data = _merge_jsonb(existing.location_data, location)
-            existing.professional_data = _merge_jsonb(existing.professional_data, professional)
-            existing.bank_data = _merge_jsonb(existing.bank_data, bank)
-            existing.net_data = _merge_jsonb(existing.net_data, net)
-            existing.unmapped_data = _merge_jsonb(existing.unmapped_data, unmapped)
-            existing.source_ids = _append_source_id(existing.source_ids, source_mongo_id)
-            existing.save()
-            logger.info(f"SQL Storage: updated employee {mask_passport(passport)}")
-        except Exception as e:
-            logger.error(f"SQL Storage error for {mask_passport(passport)}: {e}")
+    def flush_all(self) -> FlushResult | None:
+        return self._writer.flush_all()

@@ -25,8 +25,22 @@ from core.utils import (
 )
 from pipeline.processor import IDENTITY_RESOLUTION_SUCCESS, MESSAGES_PROCESSED
 from pipeline.redis_accumulator import RedisAccumulator, validate_classified_buckets
+from pipeline.sql_merge import FlushResult
 from pipeline.storage_mongo import MongoStorage
 from pipeline.storage_sql import SQLStorage
+
+
+def _apply_sql_flush_results(mongo: MongoStorage, fr: FlushResult | None) -> None:
+    if not fr:
+        return
+    for mid in fr.conflict_mongo_ids:
+        mongo.update_processing(
+            mid,
+            processing_status="conflict",
+            error_details="sensitive_field_conflict",
+        )
+    for mid in fr.matched_mongo_ids:
+        mongo.update_processing(mid, processing_status="matched")
 
 
 def infer_domain(payload: dict) -> str:
@@ -125,6 +139,7 @@ class BufferedRawIngestor:
                 msg = self.consumer.poll(timeout=1.0)
 
                 if msg is None:
+                    _apply_sql_flush_results(self.storage, self.sql_storage.tick_flush())
                     continue
                 if msg.error():
                     if msg.error().code() == KafkaError._PARTITION_EOF:
@@ -215,15 +230,17 @@ class BufferedRawIngestor:
                         entity_id = None
 
                     if resolved:
+                        assert ins.created_at is not None
                         full_state = self.accumulator.get_serialized_state(resolved)
-                        self.sql_storage.save_entity_state(
-                            full_state, source_mongo_id=mongo_id
+                        fr = self.sql_storage.enqueue_save(
+                            full_state, mongo_id, ins.created_at
                         )
                         self.storage.update_processing(
-                            mongo_id, processing_status="matched"
+                            mongo_id, processing_status="pending"
                         )
+                        _apply_sql_flush_results(self.storage, fr)
                         IDENTITY_RESOLUTION_SUCCESS.inc()
-                        proc_status = "matched"
+                        proc_status = "pending"
                         success = True
                     else:
                         self.storage.update_processing(
@@ -238,11 +255,15 @@ class BufferedRawIngestor:
                         else entity_id
                     )
 
+                    log_status = (
+                        self.storage.get_processing_status(mongo_id) or proc_status
+                    )
+
                     logger.bind(
                         mongo_id=mongo_id,
                         entity_id=log_entity,
                         domain=domain,
-                        processing_status=proc_status,
+                        processing_status=log_status,
                         success=success,
                         error_code=None,
                         details=None,
@@ -256,6 +277,7 @@ class BufferedRawIngestor:
                     logger.error(f"Failed to process message: {e}")
 
         finally:
+            _apply_sql_flush_results(self.storage, self.sql_storage.flush_all())
             self.consumer.close()
             logger.info("Ingestor stopped.")
 
