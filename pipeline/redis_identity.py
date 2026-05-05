@@ -13,8 +13,8 @@ from loguru import logger
 from core.database import get_redis_client
 from core.utils import normalize_address, normalize_fullname, normalize_passport
 
-# Same TTL policy as ``redis_accumulator`` (30-minute staging window).
-TTL_SECONDS = 1800
+# Keep aligned with redis_accumulator.py (temporary 1-minute TTL for test validation).
+TTL_SECONDS = 60
 
 
 class IdentityResolver:

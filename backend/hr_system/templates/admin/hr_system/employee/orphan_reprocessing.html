@@ -1,0 +1,182 @@
+{% extends "admin/base_site.html" %}
+
+{% block content %}
+  <style>
+    .orp-wrap { max-width: 1400px; }
+    .orp-lead { color: #6b7280; margin-top: 0.25rem; margin-bottom: 1rem; }
+    .orp-grid { display: grid; grid-template-columns: 1.1fr 1fr 1fr 1fr .9fr .7fr auto; gap: 12px; align-items: end; margin-bottom: 1rem; }
+    .orp-grid label { display: flex; flex-direction: column; gap: 6px; font-weight: 600; }
+    .orp-cardrow { display: grid; grid-template-columns: repeat(4, minmax(140px, 1fr)); gap: 12px; margin: 0 0 1rem 0; }
+    .orp-card { border: 1px solid #d9e2ec; border-radius: 10px; padding: 12px 14px; background: #fff; }
+    .orp-card span { display: block; font-size: 12px; color: #6b7280; text-transform: uppercase; letter-spacing: .03em; }
+    .orp-card strong { display: block; font-size: 24px; margin-top: 6px; }
+    .orp-toolbar { display: flex; gap: 10px; align-items: center; justify-content: space-between; margin: 1rem 0 .75rem; }
+    .orp-actions { display: flex; gap: 10px; align-items: center; }
+    .orp-help { font-size: 12px; color: #6b7280; }
+    .orp-tablewrap { overflow-x: auto; border: 1px solid #d9e2ec; border-radius: 10px; background: #fff; }
+    .orp-tablewrap table { width: 100%; }
+    .orp-tablewrap thead th { white-space: nowrap; }
+    .orp-tablewrap tbody tr:hover { background: #f8fafc; }
+    .orp-badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+    .orp-badge.soft { background: #eef2ff; color: #4338ca; }
+    .orp-badge.hard { background: #fff7ed; color: #c2410c; }
+    .orp-code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+    .orp-empty { padding: 18px; color: #6b7280; }
+    .orp-button-secondary { background: #fff; }
+    .orp-pager { display: flex; gap: 8px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
+    .orp-pager .current { font-weight: 700; }
+    .orp-muted { color: #6b7280; }
+  </style>
+
+  <div class="orp-wrap">
+  <h1>Orphan reprocessing</h1>
+  <p class="orp-lead">Manual reprocessing from Mongo <code>raw_messages</code>. Processed state can change; raw payload is not rewritten and logs are never used as a source.</p>
+
+  <div class="orp-cardrow">
+    <div class="orp-card"><span>Rows shown</span><strong>{{ orphan_count }}</strong></div>
+    <div class="orp-card"><span>Total filtered</span><strong>{{ total_orphans }}</strong></div>
+    <div class="orp-card"><span>Source</span><strong>Mongo</strong></div>
+    <div class="orp-card"><span>Actions</span><strong>Selected / Filtered</strong></div>
+  </div>
+
+  <form method="get" style="margin-bottom: 1rem;">
+    <div class="orp-grid">
+    <label>Orphan reason
+      <select name="orphan_reason">
+        <option value="">(all)</option>
+        <option value="no_anchor_key" {% if orphan_reason == "no_anchor_key" %}selected{% endif %}>no_anchor_key</option>
+        <option value="no_matching_record" {% if orphan_reason == "no_matching_record" %}selected{% endif %}>no_matching_record</option>
+        <option value="ttl_expired_without_passport" {% if orphan_reason == "ttl_expired_without_passport" %}selected{% endif %}>ttl_expired_without_passport</option>
+        <option value="ambiguous_fullname_match" {% if orphan_reason == "ambiguous_fullname_match" %}selected{% endif %}>ambiguous_fullname_match</option>
+        <option value="ambiguous_address_match" {% if orphan_reason == "ambiguous_address_match" %}selected{% endif %}>ambiguous_address_match</option>
+      </select>
+    </label>
+    <label>Domain
+      <select name="domain">
+        <option value="">(all)</option>
+        <option value="personal" {% if domain_filter == "personal" %}selected{% endif %}>personal</option>
+        <option value="location" {% if domain_filter == "location" %}selected{% endif %}>location</option>
+        <option value="professional" {% if domain_filter == "professional" %}selected{% endif %}>professional</option>
+        <option value="bank" {% if domain_filter == "bank" %}selected{% endif %}>bank</option>
+        <option value="net" {% if domain_filter == "net" %}selected{% endif %}>net</option>
+      </select>
+    </label>
+    <label>Created from <input type="date" name="created_from" value="{{ created_from|default:'' }}" /></label>
+    <label>Created to <input type="date" name="created_to" value="{{ created_to|default:'' }}" /></label>
+    <label>Sort by
+      <select name="sort_by">
+        <option value="created_at" {% if sort_by == "created_at" %}selected{% endif %}>created_at</option>
+        <option value="retry_count" {% if sort_by == "retry_count" %}selected{% endif %}>retry_count</option>
+        <option value="domain" {% if sort_by == "domain" %}selected{% endif %}>domain</option>
+        <option value="orphan_reason" {% if sort_by == "orphan_reason" %}selected{% endif %}>orphan_reason</option>
+        <option value="orphan_type" {% if sort_by == "orphan_type" %}selected{% endif %}>orphan_type</option>
+      </select>
+    </label>
+    <label>Direction
+      <select name="sort_dir">
+        <option value="asc" {% if sort_dir == "asc" %}selected{% endif %}>asc</option>
+        <option value="desc" {% if sort_dir == "desc" %}selected{% endif %}>desc</option>
+      </select>
+    </label>
+    <div class="orp-actions">
+      <button type="submit">Apply filter</button>
+      <a class="button orp-button-secondary" href="{% url 'admin:hr_system_employee_orphan_reprocessing' %}">Reset</a>
+    </div>
+    </div>
+  </form>
+
+  <div class="orp-toolbar">
+    <div class="orp-help">Select rows to reprocess one by one, or run the current filter as a batch. Results are shown in the admin message banner.</div>
+    <form method="post">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="filtered" />
+    <input type="hidden" name="orphan_reason" value="{{ orphan_reason|default:'' }}" />
+    <input type="hidden" name="domain" value="{{ domain_filter|default:'' }}" />
+    <input type="hidden" name="created_from" value="{{ created_from|default:'' }}" />
+    <input type="hidden" name="created_to" value="{{ created_to|default:'' }}" />
+    <input type="hidden" name="sort_by" value="{{ sort_by|default:'created_at' }}" />
+    <input type="hidden" name="sort_dir" value="{{ sort_dir|default:'asc' }}" />
+    <input type="hidden" name="page" value="{{ page }}" />
+    <button type="submit">Reprocess filtered ({{ orphan_count }})</button>
+  </form>
+  </div>
+
+  <form method="post">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="selected" />
+    <input type="hidden" name="sort_by" value="{{ sort_by|default:'created_at' }}" />
+    <input type="hidden" name="sort_dir" value="{{ sort_dir|default:'asc' }}" />
+    <input type="hidden" name="page" value="{{ page }}" />
+    <div class="orp-tablewrap">
+    <table class="adminlist">
+      <thead>
+        <tr>
+          <th><input type="checkbox" id="all-orphans" /></th>
+          <th>Mongo ID</th>
+          <th>Domain</th>
+          <th>Orphan type</th>
+          <th>Orphan reason</th>
+          <th>Entity (masked)</th>
+          <th>Retry count</th>
+          <th>Created at</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for o in orphans %}
+          <tr>
+            <td><input type="checkbox" name="mongo_ids" value="{{ o.id }}" /></td>
+            <td><code class="orp-code">{{ o.id }}</code></td>
+            <td>{{ o.domain|default:"—" }}</td>
+            <td>
+              {% if o.orphan_type == "soft_orphan" %}
+                <span class="orp-badge soft">soft_orphan</span>
+              {% elif o.orphan_type == "hard_orphan" %}
+                <span class="orp-badge hard">hard_orphan</span>
+              {% else %}
+                {{ o.orphan_type|default:"—" }}
+              {% endif %}
+            </td>
+            <td>{{ o.orphan_reason|default:"—" }}</td>
+            <td>{{ o.entity_masked|default:"—" }}</td>
+            <td>{{ o.retry_count|default:0 }}</td>
+            <td><code class="orp-code">{{ o.created_at|default:"—" }}</code></td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="8" class="orp-empty">No orphan rows for current filter.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    <p style="margin-top: 0.8rem;">
+      <button type="submit">Reprocess selected</button>
+    </p>
+  </form>
+  <div class="orp-pager">
+    <span class="orp-muted">Page {{ page }} / {{ total_pages }}</span>
+    {% if has_prev %}
+      <a class="button" href="?page={{ prev_page }}&orphan_reason={{ orphan_reason|urlencode }}&domain={{ domain_filter|urlencode }}&created_from={{ created_from|urlencode }}&created_to={{ created_to|urlencode }}&sort_by={{ sort_by|urlencode }}&sort_dir={{ sort_dir|urlencode }}">Previous</a>
+    {% endif %}
+    {% for p in page_numbers %}
+      {% if p == page %}
+        <span class="button current">{{ p }}</span>
+      {% else %}
+        <a class="button" href="?page={{ p }}&orphan_reason={{ orphan_reason|urlencode }}&domain={{ domain_filter|urlencode }}&created_from={{ created_from|urlencode }}&created_to={{ created_to|urlencode }}&sort_by={{ sort_by|urlencode }}&sort_dir={{ sort_dir|urlencode }}">{{ p }}</a>
+      {% endif %}
+    {% endfor %}
+    {% if has_next %}
+      <a class="button" href="?page={{ next_page }}&orphan_reason={{ orphan_reason|urlencode }}&domain={{ domain_filter|urlencode }}&created_from={{ created_from|urlencode }}&created_to={{ created_to|urlencode }}&sort_by={{ sort_by|urlencode }}&sort_dir={{ sort_dir|urlencode }}">Next</a>
+    {% endif %}
+  </div>
+  </div>
+
+  <script>
+    const all = document.getElementById("all-orphans");
+    if (all) {
+      all.addEventListener("change", () => {
+        document.querySelectorAll('input[name="mongo_ids"]').forEach((cb) => {
+          cb.checked = all.checked;
+        });
+      });
+    }
+  </script>
+{% endblock %}

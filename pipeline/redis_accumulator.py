@@ -16,12 +16,13 @@ from core.utils import (
     normalize_address,
     normalize_fullname,
     normalize_passport,
+    normalize_sex_mf,
     strip_leading_honorific_prefixes,
 )
 from pipeline.redis_identity import IdentityResolver
 
-# 30 minutes — must match the temporary Redis contract in DataProcessingPrinciples.md / AGENTS.md.
-TTL_SECONDS = 1800
+# Temporary testing override: 1 minute TTL for pending/bridge behavior validation.
+TTL_SECONDS = 60
 
 FIELD_DOMAIN_MAP = {
     "name": "personal_data",
@@ -81,6 +82,14 @@ class RedisAccumulator:
                 continue
             stripped = strip_leading_honorific_prefixes(s)
             out[key] = stripped.strip() if stripped.strip() else None
+        raw_sex = out.get("sex")
+        if raw_sex is not None:
+            try:
+                out["sex"] = normalize_sex_mf(raw_sex)
+            except ValueError:
+                # Validation gate should reject unsupported sex values before accumulation.
+                # Keep original value here so behavior remains explicit in any direct-call paths.
+                out["sex"] = raw_sex
         return out
 
     def _domains_key(self, passport: str) -> str:

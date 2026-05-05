@@ -173,3 +173,96 @@ class MongoStorage:
         except Exception as e:
             logger.error(f"MongoDB read failed for {mongo_id}: {e}")
             return None
+
+    def get_raw_by_id(self, mongo_id: str) -> dict | None:
+        try:
+            return self.collection.find_one({"_id": ObjectId(mongo_id)})
+        except Exception as e:
+            logger.error(f"MongoDB read raw failed for {mongo_id}: {e}")
+            return None
+
+    def increment_retry_count(self, mongo_id: str) -> None:
+        try:
+            self.collection.update_one(
+                {"_id": ObjectId(mongo_id)},
+                {"$inc": {"retry_count": 1}, "$set": {"processed_at": datetime.now(timezone.utc)}},
+            )
+        except Exception as e:
+            logger.error(f"MongoDB retry_count increment failed for {mongo_id}: {e}")
+
+    def find_reprocess_candidates(
+        self,
+        *,
+        mongo_ids: list[str] | None = None,
+        processing_statuses: list[str] | None = None,
+        orphan_reason: str | None = None,
+        domain: str | None = None,
+        created_from: datetime | None = None,
+        created_to: datetime | None = None,
+        limit: int = 500,
+        offset: int = 0,
+        projection: dict | None = None,
+        sort_field: str = "created_at",
+        sort_direction: int = 1,
+    ) -> list[dict]:
+        try:
+            q: dict = {}
+            if mongo_ids:
+                q["_id"] = {"$in": [ObjectId(mid) for mid in mongo_ids]}
+            if processing_statuses:
+                q["processing_status"] = {"$in": processing_statuses}
+            if orphan_reason:
+                q["orphan_reason"] = orphan_reason
+            if domain:
+                q["domain"] = domain
+            if created_from or created_to:
+                range_q: dict = {}
+                if created_from:
+                    range_q["$gte"] = created_from
+                if created_to:
+                    range_q["$lte"] = created_to
+                q["created_at"] = range_q
+            safe_limit = max(1, min(int(limit), 5000))
+            direction = 1 if int(sort_direction) >= 0 else -1
+            cur = (
+                self.collection.find(q, projection)
+                .sort(sort_field, direction)
+                .skip(max(0, int(offset)))
+                .limit(safe_limit)
+            )
+            return list(cur)
+        except Exception as e:
+            logger.error(f"MongoDB find reprocess candidates failed: {e}")
+            return []
+
+    def count_reprocess_candidates(
+        self,
+        *,
+        mongo_ids: list[str] | None = None,
+        processing_statuses: list[str] | None = None,
+        orphan_reason: str | None = None,
+        domain: str | None = None,
+        created_from: datetime | None = None,
+        created_to: datetime | None = None,
+    ) -> int:
+        try:
+            q: dict = {}
+            if mongo_ids:
+                q["_id"] = {"$in": [ObjectId(mid) for mid in mongo_ids]}
+            if processing_statuses:
+                q["processing_status"] = {"$in": processing_statuses}
+            if orphan_reason:
+                q["orphan_reason"] = orphan_reason
+            if domain:
+                q["domain"] = domain
+            if created_from or created_to:
+                range_q: dict = {}
+                if created_from:
+                    range_q["$gte"] = created_from
+                if created_to:
+                    range_q["$lte"] = created_to
+                q["created_at"] = range_q
+            return int(self.collection.count_documents(q))
+        except Exception as e:
+            logger.error(f"MongoDB count reprocess candidates failed: {e}")
+            return 0

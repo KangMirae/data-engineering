@@ -218,8 +218,8 @@ def normalize_address(value: str | None) -> str | None:
 
 def normalize_sex_mf(value: Any) -> str | None:
     """
-    Normalize sex to 'M', 'F', or None (strict, no fuzzy matching).
-    Accepts legacy strings (male/female) and single-element lists from Kafka.
+    Normalize sex to 'M', 'F', 'UNKNOWN', or None (strict, no fuzzy matching).
+    Accepts legacy strings (male/female), unknown-code allowlist, and one-element lists from Kafka.
     """
     if value is None:
         return None
@@ -237,12 +237,16 @@ def normalize_sex_mf(value: Any) -> str | None:
         return "F"
     if low in ("m", "male"):
         return "M"
+    if low in ("nd", "n/d", "na", "n/a", "x", "u", "unknown", "undef", "undefined"):
+        return "UNKNOWN"
     up = s.upper()
     if up == "F":
         return "F"
     if up == "M":
         return "M"
-    raise ValueError("sex must be M, F, Male, Female, or empty")
+    if up == "UNKNOWN":
+        return "UNKNOWN"
+    raise ValueError("sex must be M, F, UNKNOWN, Male, Female, allowed unknown-code, or empty")
 
 
 def normalize_email(value: str | None) -> str | None:

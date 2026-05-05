@@ -146,6 +146,9 @@ Reglas:
 ### 9.1 Admin
 
 * Uso de django-unfold
+* Incluye entrada de **Orphan reprocessing** dentro del propio Admin para operadores HR/staff
+* Reprocessing con guardas operativas (filtros mínimos, rango máximo de fechas y ejecución por lotes de 500)
+* Resolución manual de conflictos sensibles (`iban`, `salary`) con acciones Admin (approve/ignore) y trazabilidad de resolución
 
 ### 9.2 Políticas
 

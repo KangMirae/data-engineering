@@ -14,6 +14,7 @@ import os
 import signal
 import sys
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from confluent_kafka import Consumer, KafkaError
@@ -34,6 +35,11 @@ from core.utils import (
     normalize_passport,
 )
 from pipeline.processor import IDENTITY_RESOLUTION_SUCCESS, MESSAGES_PROCESSED
+from pipeline.processor import (
+    RECONCILIATION_CROSS_STORE_REPAIRED_TOTAL,
+    RECONCILIATION_RUNS_TOTAL,
+    RECONCILIATION_STALE_PENDING_PROMOTED_TOTAL,
+)
 from core.domain_buckets import validate_classified_buckets
 from pipeline.redis_accumulator import RedisAccumulator
 from pipeline.sql_merge import FlushResult
@@ -106,6 +112,92 @@ def _normalized_bridge_fields(payload: dict) -> tuple[str | None, str | None, st
     return np, nf, na
 
 
+def _reconcile_stale_pending(mongo: MongoStorage, *, stale_seconds: int) -> int:
+    cutoff = datetime.now(timezone.utc) - timedelta(seconds=max(1, stale_seconds))
+    docs = mongo.find_reprocess_candidates(
+        processing_statuses=["pending"],
+        created_to=cutoff,
+        limit=500,
+    )
+    moved = 0
+    for d in docs:
+        mid = str(d.get("_id"))
+        payload = d.get("payload") or {}
+        passport = payload.get("passport")
+        fullname = payload.get("fullname")
+        name = payload.get("name")
+        last_name = payload.get("last_name")
+        address = payload.get("address")
+        has_identity = bool(passport or fullname or (name and last_name) or address)
+        if has_identity:
+            orphan_type = "soft_orphan"
+            orphan_reason = "ttl_expired_without_passport"
+            identity_key = "fullname" if (fullname or (name and last_name)) else "address"
+            identity_val = (
+                mask_fullname(str(fullname or f"{name} {last_name}").strip())
+                if identity_key == "fullname"
+                else mask_address(str(address)) if address else None
+            )
+        else:
+            orphan_type = "hard_orphan"
+            orphan_reason = "no_anchor_key"
+            identity_key = None
+            identity_val = None
+        mongo.update_processing(
+            mid,
+            processing_status="orphan",
+            orphan_type=orphan_type,
+            orphan_reason=orphan_reason,
+        )
+        logger.bind(
+            type="orphan",
+            mongo_id=mid,
+            orphan_type=orphan_type,
+            orphan_reason=orphan_reason,
+            identity_key_used=identity_key,
+            identity_value_masked=identity_val,
+        ).warning("Orphan: stale pending promoted by TTL reconciliation")
+        moved += 1
+    return moved
+
+
+def _reconcile_cross_store(mongo: MongoStorage, *, employee_limit: int = 500) -> int:
+    """
+    Repair Mongo statuses when PostgreSQL already confirms persisted ``source_ids``.
+    """
+    try:
+        from hr_system.models import DataConflict, Employee
+    except Exception as e:
+        logger.error(f"Cross-store reconciliation unavailable: {e}")
+        return 0
+
+    repaired = 0
+    employees = (
+        Employee.objects.exclude(source_ids=[])
+        .only("id", "source_ids")
+        .order_by("id")[: max(1, employee_limit)]
+    )
+    for employee in employees:
+        has_pending_conflict = DataConflict.objects.filter(
+            employee=employee,
+            status="pending",
+        ).exists()
+        if has_pending_conflict:
+            continue
+        for mid in employee.source_ids or []:
+            raw = mongo.get_raw_by_id(str(mid))
+            if not raw:
+                continue
+            st = raw.get("processing_status")
+            if st in {"pending", "orphan", "failed"}:
+                mongo.update_processing(
+                    str(mid),
+                    processing_status="matched",
+                )
+                repaired += 1
+    return repaired
+
+
 logger.remove()
 logger.add(
     sys.stdout,
@@ -146,6 +238,10 @@ class BufferedRawIngestor:
 
         self.running = True
         self.sleep_time = float(os.getenv("PIPELINE_POLL_SLEEP", "0"))
+        self.pending_ttl_seconds = int(os.getenv("PENDING_TTL_SECONDS", "60"))
+        self._last_pending_reconcile_at = 0.0
+        self.reconcile_interval_seconds = int(os.getenv("RECONCILE_INTERVAL_SECONDS", "3600"))
+        self._last_hourly_reconcile_at = 0.0
 
     def stop(self, sig, frame):
         logger.info("Shutting down ingestor...")
@@ -157,6 +253,18 @@ class BufferedRawIngestor:
 
         try:
             while self.running:
+                now_mono = time.monotonic()
+                if now_mono - self._last_pending_reconcile_at >= 5.0:
+                    moved = _reconcile_stale_pending(
+                        self.storage, stale_seconds=self.pending_ttl_seconds
+                    )
+                    RECONCILIATION_STALE_PENDING_PROMOTED_TOTAL.inc(moved)
+                    self._last_pending_reconcile_at = now_mono
+                if now_mono - self._last_hourly_reconcile_at >= self.reconcile_interval_seconds:
+                    RECONCILIATION_RUNS_TOTAL.inc()
+                    repaired = _reconcile_cross_store(self.storage)
+                    RECONCILIATION_CROSS_STORE_REPAIRED_TOTAL.inc(repaired)
+                    self._last_hourly_reconcile_at = now_mono
                 msg = self.consumer.poll(timeout=1.0)
 
                 if msg is None:

@@ -29,6 +29,14 @@ class TestPersonalDataCleaner:
         p = PersonalData(sex="male")
         assert p.sex == "M"
 
+    def test_sex_nd_maps_to_unknown(self):
+        p = PersonalData(sex=["ND"])
+        assert p.sex == "UNKNOWN"
+
+    def test_sex_na_maps_to_unknown(self):
+        p = PersonalData(sex="N/A")
+        assert p.sex == "UNKNOWN"
+
     def test_sex_empty_array_returns_none(self):
         p = PersonalData(sex=[])
         assert p.sex is None

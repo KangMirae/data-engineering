@@ -115,6 +115,15 @@ class TestOutOfOrderResolution:
         state = acc.get_serialized_state("AB123456")
         assert state["personal_data"]["name"] == "Mohammed"
 
+    def test_sex_unknown_code_canonicalized_before_state_store(self, patch_redis):
+        acc = RedisAccumulator()
+        result = acc.process_fragment(
+            {"passport": "AB123456", "name": "Ana", "last_name": "Garcia", "sex": "ND"}
+        )
+        assert result == "AB123456"
+        state = acc.get_serialized_state("AB123456")
+        assert state["personal_data"]["sex"] == "UNKNOWN"
+
     def test_all_fragments_out_of_order(
         self, patch_redis,
         personal_fragment, location_fragment,

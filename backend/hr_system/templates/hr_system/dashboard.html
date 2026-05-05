@@ -39,6 +39,27 @@
     }
     .stat span { display: block; color: var(--muted); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.04em; }
     .stat strong { font-size: 1.5rem; font-weight: 600; }
+    .panel {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
+      padding: 1rem; margin-bottom: 1rem;
+    }
+    .panel h2 { margin: 0 0 0.75rem 0; font-size: 1rem; }
+    .filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 0.75rem; margin-bottom: 0.75rem; }
+    .filters input, .filters select {
+      width: 100%; border: 1px solid var(--border); background: #121a26; color: var(--text);
+      border-radius: 6px; padding: 0.4rem 0.5rem;
+    }
+    .actions { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+    .btn {
+      border: 1px solid var(--accent); background: var(--accent); color: white;
+      border-radius: 6px; padding: 0.4rem 0.7rem; cursor: pointer; font-size: 0.82rem;
+    }
+    .btn.secondary { background: transparent; color: var(--accent); }
+    .msg {
+      border: 1px solid var(--border); background: rgba(61, 139, 253, 0.08);
+      color: var(--text); border-radius: 6px; padding: 0.55rem 0.7rem; margin-bottom: 0.75rem;
+      font-size: 0.85rem;
+    }
     .pill {
       display: inline-block; padding: 0.15rem 0.5rem; border-radius: 999px; font-size: 0.75rem;
       background: #2d3a4d; color: var(--muted);
@@ -68,10 +89,100 @@
   </header>
   <main>
     <p style="color: var(--muted); margin-top: 0;">Unified processed employees (masked fields). Log in to see this page.</p>
+    {% if messages %}
+      {% for message in messages %}
+        <div class="msg">{{ message }}</div>
+      {% endfor %}
+    {% endif %}
     <div class="stats">
       <div class="stat"><span>Rows shown</span><strong>{{ employee_count }}</strong></div>
       <div class="stat"><span>Pending conflicts (in view)</span><strong>{{ pending_conflicts }}</strong></div>
+      <div class="stat"><span>Orphans shown (Mongo)</span><strong>{{ orphan_count }}</strong></div>
     </div>
+
+    <div class="panel">
+      <h2>Orphan reprocessing (Mongo source)</h2>
+      <form method="get" class="filters">
+        <div>
+          <label>Orphan reason</label>
+          <select name="orphan_reason">
+            <option value="">(all)</option>
+            <option value="no_anchor_key" {% if orphan_reason == "no_anchor_key" %}selected{% endif %}>no_anchor_key</option>
+            <option value="no_matching_record" {% if orphan_reason == "no_matching_record" %}selected{% endif %}>no_matching_record</option>
+            <option value="ttl_expired_without_passport" {% if orphan_reason == "ttl_expired_without_passport" %}selected{% endif %}>ttl_expired_without_passport</option>
+            <option value="ambiguous_fullname_match" {% if orphan_reason == "ambiguous_fullname_match" %}selected{% endif %}>ambiguous_fullname_match</option>
+            <option value="ambiguous_address_match" {% if orphan_reason == "ambiguous_address_match" %}selected{% endif %}>ambiguous_address_match</option>
+          </select>
+        </div>
+        <div>
+          <label>Domain</label>
+          <select name="domain">
+            <option value="">(all)</option>
+            <option value="personal" {% if domain_filter == "personal" %}selected{% endif %}>personal</option>
+            <option value="location" {% if domain_filter == "location" %}selected{% endif %}>location</option>
+            <option value="professional" {% if domain_filter == "professional" %}selected{% endif %}>professional</option>
+            <option value="bank" {% if domain_filter == "bank" %}selected{% endif %}>bank</option>
+            <option value="net" {% if domain_filter == "net" %}selected{% endif %}>net</option>
+          </select>
+        </div>
+        <div>
+          <label>Created from</label>
+          <input type="date" name="created_from" value="{{ created_from }}" />
+        </div>
+        <div>
+          <label>Created to</label>
+          <input type="date" name="created_to" value="{{ created_to }}" />
+        </div>
+        <div class="actions" style="align-items: end;">
+          <button type="submit" class="btn secondary">Apply filter</button>
+        </div>
+      </form>
+      <form method="post" action="{% url 'hr-reprocess-orphans-filtered' %}" class="actions" style="margin-bottom: 0.75rem;">
+        {% csrf_token %}
+        <input type="hidden" name="orphan_reason" value="{{ orphan_reason }}" />
+        <input type="hidden" name="domain" value="{{ domain_filter }}" />
+        <input type="hidden" name="created_from" value="{{ created_from }}" />
+        <input type="hidden" name="created_to" value="{{ created_to }}" />
+        <button type="submit" class="btn">Reprocess filtered</button>
+      </form>
+      <form method="post" action="{% url 'hr-reprocess-orphans-selected' %}">
+        {% csrf_token %}
+        <table style="margin-bottom: 0.6rem;">
+          <thead>
+            <tr>
+              <th><input type="checkbox" id="all-orphans" /></th>
+              <th>Mongo ID</th>
+              <th>Domain</th>
+              <th>Type</th>
+              <th>Reason</th>
+              <th>Entity</th>
+              <th>Retry</th>
+              <th>Created</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for o in orphans %}
+            <tr>
+              <td><input type="checkbox" name="mongo_ids" value="{{ o.id }}" /></td>
+              <td class="mono">{{ o.id }}</td>
+              <td>{{ o.domain|default:"—" }}</td>
+              <td>{{ o.orphan_type|default:"—" }}</td>
+              <td>{{ o.orphan_reason|default:"—" }}</td>
+              <td>{{ o.entity_masked|default:"—" }}</td>
+              <td class="mono">{{ o.retry_count|default:0 }}</td>
+              <td class="mono">{{ o.created_at|default:"—" }}</td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="8" style="color: var(--muted);">No orphan rows for current filter.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+        <div class="actions">
+          <button type="submit" class="btn">Reprocess selected</button>
+        </div>
+      </form>
+    </div>
+
     <table>
       <thead>
         <tr>
@@ -103,6 +214,20 @@
       </tbody>
     </table>
   </main>
+  <script>
+    const opMessage = document.querySelector(".msg");
+    if (opMessage) {
+      window.alert(opMessage.textContent.trim());
+    }
+    const all = document.getElementById("all-orphans");
+    if (all) {
+      all.addEventListener("change", () => {
+        document.querySelectorAll('input[name="mongo_ids"]').forEach((cb) => {
+          cb.checked = all.checked;
+        });
+      });
+    }
+  </script>
   <footer>PII is masked per DataProcessingPrinciples. Full JSON via REST API (authenticated).</footer>
 </body>
 </html>
