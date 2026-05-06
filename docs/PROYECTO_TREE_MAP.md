@@ -46,13 +46,12 @@ Se usa para onboarding técnico, handover y revisiones de arquitectura.
 
 ### `docker-compose.yml`
 
-- Entorno local de infraestructura:
-  - Kafka + Zookeeper,
-  - MongoDB,
-  - PostgreSQL,
-  - Redis,
-  - servicios auxiliares (según configuración del repo).
-- Debe ser consistente con variables del `.env`.
+- Entorno local de infraestructura **sin Kafka**: MongoDB, PostgreSQL, Redis, servicio **pipeline** (`Dockerfile.pipeline`), Prometheus (9090), Grafana (3000).
+- El servicio **pipeline** incluye `env_file: .env` (raíz del repo) y solo sobrescribe `POSTGRES_HOST`, `MONGO_HOST` y `REDIS_HOST` para la red Docker; el resto (credenciales, `KAFKA_BOOTSTRAP_SERVERS`, etc.) sale del mismo `.env` que usarías en el host.
+- Kafka sigue siendo **externo**; desde el contenedor hacia un broker en el host suele hacer falta `KAFKA_BOOTSTRAP_SERVERS=host.docker.internal:29092` en `.env`.
+- **`docker-compose.kafka.example.yml`**: proyecto Compose **opcional e independiente** que solo levanta Zookeeper + Kafka en el host **29092**, por si no tienes ya un broker externo.
+
+Credenciales por defecto del Compose principal deben reflejarse en el `.env` de la raíz (`POSTGRES_*`, `MONGO_*`, `MONGO_AUTH_SOURCE=admin` para usuario root de Mongo).
 
 ### `pyproject.toml`
 
@@ -87,6 +86,11 @@ Documentación funcional/arquitectónica para operación, handover y presentaci�
 
 - Guion de presentación (slides, bullets y notas de speaker).
 - Recomendado para demo técnica y defensa de decisiones de diseño.
+
+### `docs/DATA_FLOW_BY_SCENARIO.md`
+
+- Catálogo de **situaciones** del pipeline (idempotencia, validación, Redis, SQL, reconciliación, reproceso, Admin).
+- Incluye **ejemplos** y tabla de **archivo → función** para mantenimiento y onboarding técnico.
 
 ### `docs/PROYECTO_TREE_MAP.md` (este archivo)
 
@@ -272,7 +276,7 @@ pipeline/
 
 ### `pipeline/processor.py`
 
-- Definición de contadores Prometheus usados en operación.
+- Contadores Prometheus y `start_metrics_server()` (`/metrics`); el bucle de negocio vive en `consumer.py`.
 
 ---
 
@@ -296,6 +300,7 @@ Archivos relevantes (ejemplos):
 - `tests/test_employee_admin.py`
 - `tests/test_orphan_reprocess.py`
 - `tests/test_consumer_reconcile.py`
+- `tests/test_observability.py` (nombres de métricas, URI Mongo)
 
 ---
 
@@ -309,14 +314,29 @@ Archivos relevantes (ejemplos):
   - índices Mongo obligatorios,
   - Redis,
   - broker Kafka TCP,
-  - carpeta `logs/`.
+  - carpeta `logs/`,
+  - (opcional) HTTP a `/metrics` del pipeline, `/-/ready` de Prometheus y `/api/health` de Grafana — desactivable con `SKIP_OBSERVABILITY_CHECKS=1`.
 
 ---
 
 ## 9. Carpeta `monitoring/`
 
-- Configuración de observabilidad (Prometheus/Grafana, según repo).
-- Consume métricas del pipeline para visibilidad operacional.
+### `monitoring/prometheus.yml`
+
+- Jobs de scrape: Prometheus propio y el exportador del pipeline (`/metrics`). Hay **dos targets** (`pipeline:<puerto>` y `host.docker.internal:<puerto>`) para que funcione el pipeline **en Docker** o **en el host**; uno suele estar DOWN de forma esperada.
+
+### `monitoring/README.md`
+
+- Enlaces directos a **Targets** y **Query** de Prometheus, queries PromQL de ejemplo y notas sobre Grafana.
+
+### `monitoring/grafana/provisioning/`
+
+- **datasources**: Prometheus por defecto (`uid: hr-prometheus`, URL `http://prometheus:9090` en red Compose).
+- **dashboards**: proveedor de tipo `file` apuntando a `/var/lib/grafana/dashboards` (montaje desde `monitoring/grafana/dashboards/`).
+
+### `monitoring/grafana/dashboards/`
+
+- Dashboards versionados (JSON), p. ej. `hr-pipeline-overview.json`, con paneles solo sobre contadores agregados (sin PII en etiquetas).
 
 ---
 

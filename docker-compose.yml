@@ -1,105 +1,94 @@
+# Stack local: MongoDB, PostgreSQL, Redis, pipeline, Prometheus, Grafana.
+# Kafka: broker EXTERNO (no incluido). Carga variables desde ``.env`` en la raíz del repo.
+#
+# El servicio ``pipeline`` usa ``env_file: .env`` y solo sobrescribe hosts para la red Docker
+# (``postgres``, ``mongo``, ``redis``). Ajusta en ``.env`` el resto (credenciales, Kafka, etc.).
+# Si el pipeline va en Docker y Kafka está en tu máquina en 29092, en ``.env`` usa
+# ``KAFKA_BOOTSTRAP_SERVERS=host.docker.internal:29092`` (``localhost`` dentro del contenedor
+# apunta al propio contenedor, no al host).
+#
+# En Linux, ``extra_hosts`` permite resolver ``host.docker.internal``.
+name: data-engineer-1-consumer
+
 services:
-  zookeeper:
-    image: confluentinc/cp-zookeeper:7.5.0
-    environment:
-      ZOOKEEPER_CLIENT_PORT: 2181
-      ZOOKEEPER_TICK_TIME: 2000
-    networks:
-      - hr-network
-
-  kafka:
-    image: confluentinc/cp-kafka:7.5.0
-    depends_on:
-      - zookeeper
-    ports:
-      - "29092:29092"
-    environment:
-      KAFKA_BROKER_ID: 1
-      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
-      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,PLAINTEXT_HOST://localhost:29092
-      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
-      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
-    networks:
-      - hr-network
-
-  mongodb:
-    image: mongo:latest
+  mongo:
+    image: mongo:7
     ports:
       - "27017:27017"
-    volumes:
-      - mongo_data:/data/db
     environment:
-      MONGO_INITDB_ROOT_USERNAME: ${MONGO_USER}
-      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD}
-    networks:
-      - hr-network
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_USER:-root}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD:-example}
+    volumes:
+      - mongodata:/data/db
 
   postgres:
-    image: postgres:15
+    image: postgres:15-alpine
     ports:
       - "5432:5432"
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
     environment:
-      POSTGRES_DB: ${POSTGRES_DB}
-      POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-    networks:
-      - hr-network
+      POSTGRES_USER: ${POSTGRES_USER:-hr_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-hr_secret}
+      POSTGRES_DB: ${POSTGRES_DB:-hr_pro}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
 
   redis:
-    image: redis:alpine
+    image: redis:7-alpine
     ports:
       - "6379:6379"
-    networks:
-      - hr-network
 
   pipeline:
     build:
       context: .
       dockerfile: Dockerfile.pipeline
-    env_file: .env
-    environment:
-      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
-      MONGO_HOST: mongodb
-      REDIS_HOST: redis
-      POSTGRES_HOST: postgres
-      POSTGRES_PORT: "5432"
-      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
     depends_on:
-      - kafka
-      - mongodb
+      - mongo
       - postgres
       - redis
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
-      - "8000:8000"
-    networks:
-      - hr-network
+      - "8001:8001"
+    env_file:
+      - .env
+    environment:
+      # Sobrescriben solo lo necesario para DNS entre contenedores (el .env suele tener localhost).
+      POSTGRES_HOST: postgres
+      MONGO_HOST: mongo
+      REDIS_HOST: redis
+      # Puerto de /metrics distinto de 8000 (Django u otros); debe coincidir con monitoring/prometheus.yml
+      METRICS_PORT: "8001"
 
   prometheus:
-    image: prom/prometheus:latest
-    container_name: hr-prometheus
+    image: prom/prometheus:v2.53.0
+    depends_on:
+      - pipeline
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - "9090:9090"
     volumes:
-      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml
-    networks:
-      - hr-network
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --web.enable-lifecycle
 
   grafana:
-    image: grafana/grafana:latest
-    ports:
-      - "3000:3000"
+    image: grafana/grafana:11.3.0
     depends_on:
       - prometheus
-    networks:
-      - hr-network
-
-networks:
-  hr-network:
-    driver: bridge
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_USERS_DEFAULT_THEME: dark
+      GF_SERVER_ROOT_URL: http://localhost:3000
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
 
 volumes:
-  mongo_data:
-  postgres_data:
+  pgdata:
+  mongodata:

@@ -198,7 +198,7 @@ class EmployeeAdmin(ModelAdmin):
             page = max(1, int(page_raw))
         except ValueError:
             page = 1
-        page_size = 200
+        page_size = 100
 
         if request.method == "POST":
             action = (request.POST.get("action") or "").strip()
@@ -274,7 +274,10 @@ class EmployeeAdmin(ModelAdmin):
             sort_by=sort_by,
             sort_dir=sort_dir,
         )
-        page_numbers = list(range(max(1, page - 2), min(total_pages, page + 2) + 1))
+        # Show page number buttons in groups of 10 for easier navigation.
+        page_group_start = ((page - 1) // 10) * 10 + 1
+        page_group_end = min(total_pages, page_group_start + 9)
+        page_numbers = list(range(page_group_start, page_group_end + 1))
         context = {
             **self.admin_site.each_context(request),
             "opts": self.model._meta,

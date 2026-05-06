@@ -10,7 +10,7 @@ Run locally::
     uv run python -m pipeline.main
 
 Docker Compose runs the same module via the ``pipeline`` service (``Dockerfile.pipeline``).
-Use ``--no-metrics`` or ``--metrics-port`` if port 8000 conflicts with Django dev server.
+Default metrics port is **8001** to avoid clashing with Django on 8000; override with ``METRICS_PORT`` or ``--metrics-port``.
 """
 from __future__ import annotations
 
@@ -22,6 +22,7 @@ import threading
 from pathlib import Path
 
 from dotenv import load_dotenv
+from loguru import logger
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -38,13 +39,7 @@ def _start_metrics_daemon(port: int) -> threading.Thread | None:
     from pipeline.processor import start_metrics_server
 
     def _run() -> None:
-        try:
-            start_metrics_server(port)
-        except OSError as e:
-            # Port in use or bind error — log and exit thread; ingestor still runs.
-            from loguru import logger
-
-            logger.error(f"Metrics server failed to bind port {port}: {e}")
+        start_metrics_server(port)
 
     t = threading.Thread(target=_run, name="hr-pipeline-metrics", daemon=True)
     t.start()
@@ -61,8 +56,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--metrics-port",
         type=int,
-        default=int(os.getenv("METRICS_PORT", "8000")),
-        help="Prometheus /metrics HTTP port (default 8000 or METRICS_PORT).",
+        default=int(os.getenv("METRICS_PORT", "8001")),
+        help="Prometheus /metrics HTTP port (default 8001 or METRICS_PORT).",
     )
     parser.add_argument(
         "--no-metrics",
@@ -71,10 +66,16 @@ def main(argv: list[str] | None = None) -> int:
     )
     ns = parser.parse_args(argv)
 
-    if not ns.no_metrics:
-        _start_metrics_daemon(ns.metrics_port)
-
+    # Import consumer first so Loguru sinks (pipeline.json / orphans.json) are configured
+    # before metrics thread logs bind success (see pipeline.consumer module scope).
     from pipeline.consumer import run_ingestor_forever
+
+    if not ns.no_metrics:
+        logger.info(
+            "Scheduling Prometheus metrics HTTP server on port {} (GET /metrics)...",
+            ns.metrics_port,
+        )
+        _start_metrics_daemon(ns.metrics_port)
 
     run_ingestor_forever()
     return 0

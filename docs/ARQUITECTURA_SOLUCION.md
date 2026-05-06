@@ -176,7 +176,7 @@ Reglas:
 
 ## 11. Observabilidad
 
-* Métricas en puerto 8000
+* Métricas en puerto 8001 (por defecto; configurable `METRICS_PORT`)
 * Logs estructurados y enmascarados
 * Contadores específicos de reconciliación/reprocessing para operación (`reconciliation_runs_total`, `reconciliation_stale_pending_promoted_total`, `reconciliation_cross_store_repaired_total`, `reprocess_batches_total`)
 
@@ -232,6 +232,13 @@ Reglas:
 * Admin: datos reales
 * API/logs: enmascarado
 
+### 18.1 Observabilidad: Loguru, Prometheus y Grafana
+
+* **Loguru** (`pipeline/consumer.py`, módulos de persistencia): salida **JSON serializada** a `logs/pipeline.json` (INFO) y `logs/orphans.json` (WARNING con `extra.type=orphan`), con **rotación 100 MB** y **retención 3 años**, alineado con `DataProcessingPrinciples.md` §19.1; consola con formato legible para desarrollo.
+* **Prometheus**: el proceso del pipeline expone `prometheus_client` en **`/metrics`** (puerto `METRICS_PORT`, por defecto **8001**) desde `pipeline/main.py` + `pipeline/processor.py`. Los contadores son agregados operativos (`messages_processed_total`, `identity_resolution_success_total`, reconciliación, reprocesos); **no** sustituyen trazabilidad de negocio (Mongo/Postgres). El scrape en `monitoring/prometheus.yml` debe usar el **mismo** puerto.
+* **Grafana**: definición declarativa bajo `monitoring/grafana/provisioning/` (datasource Prometheus apuntando al servicio `prometheus` en Compose) y dashboard JSON versionado en `monitoring/grafana/dashboards/` (paneles solo con métricas agregadas, sin PII en etiquetas).
+* **Compose**: `docker-compose.yml` levanta Mongo, Postgres, Redis, **pipeline**, **prometheus** (9090) y **grafana** (3000); **Kafka queda fuera** (broker externo, p. ej. `localhost:29092` en el host). Opcional: `docker-compose.kafka.example.yml` solo para levantar Zookeeper+Kafka en local si hace falta.
+
 ---
 
 ## 19. Pendiente
@@ -263,14 +270,14 @@ Los pasos detallados viven en el **[README.md](../README.md)** (sección *Guía 
 1. **Requisitos**: Python ≥ 3.12, [uv](https://docs.astral.sh/uv/), Docker (Compose v2).
 2. **Variables**: copiar `.env.example` → `.env` en la **raíz del repo**; los valores deben coincidir con `docker-compose.yml` (`POSTGRES_*`, `MONGO_*`). Django puede usar `DATABASE_URL` o, si falta, la URL construida a partir de `POSTGRES_*` en `backend/config/settings.py`.
 3. **Bases de datos**: no hace falta crear manualmente la BD PostgreSQL si usas Compose: `POSTGRES_DB` se crea al arrancar el contenedor. MongoDB crea la base `hr_pro` y la colección `raw_messages` cuando el pipeline escribe la primera vez.
-4. **Infraestructura**: `docker compose up -d` desde la raíz; Kafka escucha en el host en **localhost:29092**; Postgres **5432**, Mongo **27017**, Redis **6379**.
+4. **Infraestructura**: `docker compose up -d` desde la raíz levanta Mongo, Postgres, Redis, pipeline, Prometheus y Grafana. El **broker Kafka** debe estar ya disponible fuera de ese fichero (típico **localhost:29092**); Postgres **5432**, Mongo **27017**, Redis **6379**; Prometheus **9090**; Grafana **3000** (admin/admin en el Compose de ejemplo; cambiar en producción).
 5. **Dependencias Python**: `uv sync --all-groups` en la raíz.
 6. **Carpeta de logs**: `mkdir -p logs` (el pipeline y `check_infra` la esperan).
 7. **Migraciones Django**: `cd backend && uv run python manage.py migrate` (crea tablas `employees`, `data_conflicts`, etc.).
 8. **Superusuario**: `uv run python manage.py createsuperuser` (mismo directorio `backend/`).
-9. **Conflicto de puertos**: el pipeline expone métricas Prometheus en **8000** por defecto; ejecutar Django con `runserver 8080` (u otro puerto) o `python -m pipeline.main --metrics-port 8001`.
+9. **Conflicto de puertos**: el pipeline expone métricas Prometheus en **8001** por defecto (Django puede usar **8000**). Si cambias `METRICS_PORT`, actualiza `monitoring/prometheus.yml` y el `ports:` de Compose para que coincidan.
 10. **Pipeline**: en el host, `KAFKA_BOOTSTRAP_SERVERS=localhost:29092 uv run python -m pipeline.main` desde la raíz; tema Kafka por defecto `KAFKA_TOPIC=probando` (variable de entorno).
-11. **Comprobación**: `uv run python scripts/check_infra.py` (Postgres con tabla `employees`, Mongo `hr_pro.raw_messages`, Redis, TCP a Kafka, carpeta `logs/`).
+11. **Comprobación**: `uv run python scripts/check_infra.py` (Postgres con tabla `employees`, Mongo `hr_pro.raw_messages`, Redis, TCP a Kafka, carpeta `logs/`, y sondas HTTP opcionales a `/metrics`, Prometheus `/-/ready` y Grafana `/api/health`; omitir con `SKIP_OBSERVABILITY_CHECKS=1`).
 12. **Tests**: `uv run pytest tests/ -q` (usa `config.settings_test`).
 
 Si un enlace antiguo apuntaba a `SOLUTION_ARCHITECTURE.md`, debe apuntar a **`docs/ARQUITECTURA_SOLUCION.md`**.

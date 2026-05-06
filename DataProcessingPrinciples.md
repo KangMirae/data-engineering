@@ -96,12 +96,20 @@ Principios obligatorios:
 
 ## 2.6 Boundary Matrix
 
-| Almacén    | Raw original | Estado de procesamiento | Ensamblaje temporal | Fuente processed | Reprocessing | Auditoría |
-| ---------- | -----------: | ----------------------: | ------------------: | ---------------: | -----------: | --------: |
-| MongoDB    |           Sí |                      Sí |                  No |               No |           Sí |   Parcial |
-| Redis      |           No |                Temporal |                  Sí |               No |           No |        No |
-| PostgreSQL |           No |                   Final |                  No |               Sí |           No |   Parcial |
-| Logs       |           No |                Snapshot |                  No |               No |           No |        Sí |
+| Almacén / capa | Raw original | Estado de procesamiento | Ensamblaje temporal | Fuente processed | Reprocessing | Auditoría |
+| -------------- | -----------: | ----------------------: | ------------------: | ---------------: | -----------: | --------: |
+| MongoDB        |           Sí |                      Sí |                  No |               No |           Sí |   Parcial |
+| Redis          |           No |                Temporal |                  Sí |               No |           No |        No |
+| PostgreSQL     |           No |                   Final |                  No |               Sí |           No |   Parcial |
+| Logs           |           No |                Snapshot |                  No |               No |           No |        Sí |
+| Prometheus (TSDB / scrape de `/metrics` del pipeline) | No | No (solo contadores y series agregadas operativas) | No | No | No | Operativa (no negocio por empleado) |
+| Grafana (dashboards / alertas) | No | No | No | No | No | Visualización de lo ya agregado y sin PII (véase 19.7) |
+
+Regla:
+
+```text
+Prometheus y Grafana observan salud y carga del pipeline; no sustituyen MongoDB ni PostgreSQL en preguntas de identidad o payload.
+```
 
 ---
 
@@ -1618,6 +1626,76 @@ Regla:
 La trazabilidad no depende de continuidad de archivo log. Depende de mongo_id y source_ids.
 ```
 
+## 19.6 Prometheus: servidor de métricas en el pipeline
+
+### 19.6.1 Objetivo
+
+El servidor de métricas de Prometheus está **integrado en el proceso del pipeline de datos** (no como servicio obligatorio separado del ingestor). Permite supervisar en tiempo real indicadores operativos (volumen de trabajo, resolución de identidad, reconciliación, reprocesos) mientras el consumidor Kafka y las escrituras a almacenes están en ejecución.
+
+### 19.6.2 Punto de entrada y ciclo de vida
+
+1. El arranque del exportador ocurre desde el punto de entrada del pipeline (`pipeline/main.py`), en un **hilo daemon no bloqueante**, de modo que el bucle principal de ingestión sigue activo.
+2. La función `start_metrics_server()` definida en `pipeline/processor.py` invoca `prometheus_client.start_http_server` y expone el endpoint estándar **`/metrics`** en el puerto configurado.
+3. El servidor de métricas puede desactivarse explícitamente con la opción CLI `--no-metrics` cuando no se desee exponer el puerto (entornos restringidos, conflictos de puerto con otros servicios).
+
+### 19.6.3 Puerto y variables
+
+* **Puerto por defecto:** `8001` (configurable mediante variable de entorno `METRICS_PORT` o argumento `--metrics-port` en `pipeline/main.py`; se eligió **8001** para no colisionar con Django u otras apps en **8000**).
+* **Verificación manual:** con el pipeline en ejecución, las series expuestas deben ser accesibles vía HTTP en `http://<host>:<puerto>/metrics` (ejemplo local: `http://localhost:8001/metrics` si el puerto es el por defecto).
+* **Coherencia con scraping:** el fichero `monitoring/prometheus.yml` debe declarar como `static_configs.targets` el host y puerto donde el proceso del pipeline escucha (en Docker Compose típico: `pipeline:8001`; en ejecución en host frente a Prometheus en contenedor: p. ej. `host.docker.internal:<METRICS_PORT>`).
+
+### 19.6.4 Métricas instrumentadas (nombres canónicos)
+
+Las series son **contadores Prometheus** (`_total`); no sustituyen logs estructurados ni MongoDB. Los nombres canónicos incluidos en el código del pipeline incluyen, entre otros:
+
+| Métrica (nombre)                                   | Significado operativo breve                                      |
+| -------------------------------------------------- | ---------------------------------------------------------------- |
+| `messages_processed_total`                         | Mensajes procesados por el pipeline                              |
+| `identity_resolution_success_total`                | Resoluciones de identidad exitosas (contador, no «tasa» derivada) |
+| `reconciliation_runs_total`                          | Ejecuciones del job de reconciliación                            |
+| `reconciliation_stale_pending_promoted_total`      | Promociones de `pending` stale a huérfano u otro estado acordado |
+| `reconciliation_cross_store_repaired_total`        | Reparaciones de estado Mongo frente a `source_ids` en PostgreSQL |
+| `reprocess_batches_total`                          | Lotes de reprocesamiento manual ejecutados                       |
+
+Regla de nomenclatura:
+
+```text
+«Tasa de éxito» u otros KPIs compuestos se obtienen en Prometheus o Grafana mediante funciones sobre contadores (p. ej. rate/increase), no sustituyendo el nombre del contador en código.
+```
+
+### 19.6.5 Privacidad y etiquetas
+
+1. **Prohibido** incluir PII cruda (passport, IBAN completo, email completo, salary, payload Kafka, `mongo_id` si se considera identificativo en el despliegue) en **nombres de métricas, etiquetas (`labels`) o valores de etiqueta**.
+2. Las métricas del pipeline deben limitarse a agregados operativos seguros (conteos, dominios ya clasificados sin contenido sensible, códigos de error genéricos no vinculantes).
+3. Cualquier ampliación de instrumentación debe revisarse contra la utilidad de masking centralizada (`core/utils.py`) y contra la política de no exponer PII en observabilidad (véase la sección 18 — Privacy & Security).
+
+### 19.6.6 Alcance
+
+Prometheus recoge series del endpoint `/metrics` del pipeline; **no** es fuente de verdad de datos de empleados ni sustituye PostgreSQL, MongoDB ni Django Admin para auditoría de negocio.
+
+---
+
+## 19.7 Grafana: principios de uso
+
+### 19.7.1 Rol
+
+Grafana es la capa de **visualización y alertas** sobre series temporales (p. ej. almacenadas por Prometheus u otro backend compatible). Complementa logs estructurados y el estado en bases de datos; **no** es fuente de verdad ni canal de reprocessing.
+
+### 19.7.2 Contenido de dashboards
+
+1. Paneles y leyendas deben basarse en métricas y dimensiones **no identificantes** (sin PII en títulos dinámicos alimentados por payloads).
+2. Variables de dashboard no deben cargarse desde payloads raw ni desde campos PostgreSQL/MongoDB que contengan datos personales sin anonimización previa acordada.
+3. KPIs compuestos (tasas, ratios, SLOs) se calculan en la capa de consulta (PromQL u otra) a partir de contadores y histogramas seguros.
+
+### 19.7.3 Alertas
+
+1. Las alertas operativas (caída del scrape, colas, errores de infraestructura, picos de `failed`/`orphan` agregados) son apropiadas en Grafana/Slack u otros canales **siempre que el mensaje de alerta no incluya PII**.
+2. Las alertas **no** deben disparar acciones automáticas que modifiquen identidad, merges, conflictos sensibles ni datos en PostgreSQL sin el flujo humano o las reglas explícitas ya definidas en este documento.
+
+### 19.7.4 Trazabilidad
+
+Para investigación de incidente de negocio (¿qué mensaje?, ¿qué empleado?) la trazabilidad sigue siendo **MongoDB** (`mongo_id`, estado) y **PostgreSQL** (`source_ids`); Grafana aporta contexto agregado temporal, no sustituye esas consultas.
+
 ---
 
 # 20. Source of Truth
@@ -1638,6 +1716,10 @@ Redis es estado temporal de ensamblaje.
 
 Logs son auditoría operativa, no fuente de verdad.
 
+## 20.5 Observabilidad (Prometheus / Grafana) frente a verdad de negocio
+
+Prometheus almacena o expone **series temporales derivadas del endpoint `/metrics` del pipeline** (véase 19.6). Grafana **visualiza y alerta** sobre esas u otras series compatibles (véase 19.7). Ninguno de los dos contiene el perfil curado del empleado ni el mensaje raw; para eso siguen mandando PostgreSQL y MongoDB.
+
 Matriz:
 
 | Pregunta                                | Fuente oficial                    |
@@ -1647,7 +1729,9 @@ Matriz:
 | ¿Qué fragmentos forman este employee?   | PostgreSQL `source_ids` + MongoDB |
 | ¿Qué falló durante procesamiento?       | MongoDB `error_details` + logs    |
 | ¿Qué se puede reprocesar?               | MongoDB                           |
-| ¿Qué vio Grafana?                       | Métricas/logs enmascarados        |
+| ¿Cuál es el volumen / salud operativa del pipeline (conteos, reconciliación, reprocesos)? | Prometheus (series del exportador; agregados sin PII en etiquetas) |
+| ¿Qué vio Grafana?                       | Paneles y consultas sobre métricas ya agregadas; logs solo si el panel está cableado a fuentes enmascaradas (19.1). **No** constituye prueba de identidad ni de payload. |
+| ¿Hay alerta de caída o degradación operativa? | Grafana (y/o Prometheus Alertmanager, según despliegue) sobre señales agregadas; el detalle causal sigue en MongoDB + logs |
 
 ---
 
