@@ -6,11 +6,12 @@ RUN pip install --no-cache-dir uv
 WORKDIR /app
 ENV PYTHONUNBUFFERED=1
 ENV PYTHONPATH=/app:/app/backend
+ENV METRICS_PORT=8001
 
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev
 
 COPY . .
 
-EXPOSE 8000
+EXPOSE 8001
 CMD ["uv", "run", "python", "-m", "pipeline.main"]

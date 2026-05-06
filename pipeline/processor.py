@@ -8,6 +8,7 @@ this module intentionally stays small so metrics can be imported without heavy s
 
 import time
 
+from loguru import logger
 from prometheus_client import Counter, start_http_server
 
 MESSAGES_PROCESSED = Counter(
@@ -36,9 +37,16 @@ REPROCESS_BATCHES_TOTAL = Counter(
 )
 
 
-def start_metrics_server(port: int = 8000) -> None:
+def start_metrics_server(port: int = 8001) -> None:
     """Exposes Prometheus metrics (must match monitoring/prometheus.yml scrape target)."""
-    start_http_server(port)
+    try:
+        start_http_server(port)
+        logger.info(
+            "Prometheus metrics HTTP server listening on 0.0.0.0:{} (path /metrics)",
+            port,
+        )
+    except OSError as e:
+        logger.error("Prometheus metrics server failed to bind port {}: {}", port, e)
 
 
 def run_processor() -> None:

@@ -204,12 +204,23 @@ logger.add(
     format="<green>{time:HH:mm:ss}</green> | <level>{level}</level> | {message}",
     level="INFO",
 )
-logger.add("logs/pipeline.json", format="{message}", serialize=True, level="INFO")
+logger.add(
+    "logs/pipeline.json",
+    format="{message}",
+    serialize=True,
+    level="INFO",
+    rotation="100 MB",
+    retention="3 years",
+    compression=None,
+)
 logger.add(
     "logs/orphans.json",
     format="{message}",
     serialize=True,
     level="WARNING",
+    rotation="100 MB",
+    retention="3 years",
+    compression=None,
     filter=lambda record: record["extra"].get("type") == "orphan",
 )
 

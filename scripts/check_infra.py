@@ -2,11 +2,16 @@
 """
 Infrastructure smoke test for local or CI environments (Postgres, Mongo, Redis, Kafka TCP, logs dir).
 
+Optional HTTP checks: pipeline ``/metrics``, Prometheus ``/-/ready``, Grafana ``/api/health``.
+Set ``SKIP_OBSERVABILITY_CHECKS=1`` to skip those (e.g. CI without Compose observability stack).
+
 Exits 0 even on failures — prints human-readable lines for operators. Used after ``docker compose up``.
 """
 import os
 import socket
 import sys
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -31,6 +36,20 @@ def _kafka_bootstrap() -> tuple[str, int]:
     host, _, port_s = raw.partition(":")
     port = int(port_s or "9092")
     return host.strip() or "localhost", port
+
+
+def _http_probe(name: str, url: str) -> None:
+    timeout = float(os.getenv("OBSERVABILITY_CHECK_TIMEOUT", "2.5"))
+    try:
+        req = urllib.request.Request(url, method="GET")
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            code = resp.getcode()
+            if 200 <= code < 300:
+                print(f"{name}: OK ({url})")
+            else:
+                print(f"{name}: unexpected HTTP {code} ({url})")
+    except (urllib.error.URLError, OSError, TimeoutError) as e:
+        print(f"{name}: UNREACHABLE ({url}) — {e}")
 
 
 def run_test():
@@ -90,6 +109,17 @@ def run_test():
         print(f"logs/ directory: OK ({logs_dir})")
     else:
         print(f"logs/ directory: missing (create {logs_dir})")
+
+    if os.getenv("SKIP_OBSERVABILITY_CHECKS", "").lower() in ("1", "true", "yes"):
+        print("Observability HTTP checks: SKIPPED (SKIP_OBSERVABILITY_CHECKS=1)")
+    else:
+        print("[Observability] optional HTTP probes (override URLs via env if needed):")
+        metrics_url = os.getenv("PIPELINE_METRICS_URL", "http://127.0.0.1:8001/metrics")
+        prom_url = os.getenv("PROMETHEUS_READY_URL", "http://127.0.0.1:9090/-/ready")
+        graf_url = os.getenv("GRAFANA_HEALTH_URL", "http://127.0.0.1:3000/api/health")
+        _http_probe("Pipeline /metrics", metrics_url)
+        _http_probe("Prometheus ready", prom_url)
+        _http_probe("Grafana health", graf_url)
 
 
 if __name__ == "__main__":

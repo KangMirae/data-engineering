@@ -1,15 +1,24 @@
-# monitoring/prometheus.yml
+# Prometheus scrape config (mounted into the prometheus container by docker-compose).
+#
+# The pipeline exposes /metrics on METRICS_PORT (default 8001). Two targets are listed on purpose:
+#   - pipeline:8001     → pipeline process running INSIDE Docker Compose
+#   - host.docker.internal:8001 → pipeline running on the HOST (uv run) while Prometheus stays in Docker
+# Exactly one of them should be "UP" in normal dev; the other "DOWN" is expected (not an error).
+#
+# Prometheus needs extra_hosts host.docker.internal (see docker-compose.yml) on Linux.
 global:
-  scrape_interval: 15s
+  scrape_interval: 10s
+  scrape_timeout: 8s
   evaluation_interval: 15s
 
 scrape_configs:
-  # 1. Prometheus monitoring
-  - job_name: 'prometheus'
+  - job_name: prometheus
     static_configs:
-      - targets: ['localhost:9090']
+      - targets: ["localhost:9090"]
 
-  # 2. Pipeline metrics (Compose service name; for host-run pipeline use host.docker.internal:8000)
-  - job_name: 'hr-pro-pipeline'
+  - job_name: hr-pro-pipeline
+    metrics_path: /metrics
     static_configs:
-      - targets: ['pipeline:8000']
+      - targets:
+          - pipeline:8001
+          - host.docker.internal:8001

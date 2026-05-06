@@ -9,6 +9,7 @@ Sistema de pipeline en tiempo casi real: eventos HR desde **Kafka** → persiste
 | [docs/DEVELOPER_HANDOVER.md](docs/DEVELOPER_HANDOVER.md) | **Entrega a desarrolladores (inglés)**: mapa del código, flujos, extensiones, tests. |
 | [docs/PROYECTO_TREE_MAP.md](docs/PROYECTO_TREE_MAP.md) | **Mapa detallado del repositorio**: árbol y rol de cada carpeta/archivo clave para onboarding. |
 | [docs/PRESENTACION_PROYECTO_ES.md](docs/PRESENTACION_PROYECTO_ES.md) | **Guion de presentación** en español (slides + notas de presentador + diagramas Mermaid). |
+| [docs/DATA_FLOW_BY_SCENARIO.md](docs/DATA_FLOW_BY_SCENARIO.md) | **Flujos por situación** (Kafka→Mongo→Redis→Postgres) con funciones y archivos de referencia. |
 
 ---
 
@@ -31,7 +32,8 @@ Sistema de pipeline en tiempo casi real: eventos HR desde **Kafka** → persiste
 │   ├── DEVELOPER_HANDOVER.md       # handover / mantenimiento (inglés)
 │   ├── PROYECTO_TREE_MAP.md        # árbol detallado del proyecto
 │   └── PRESENTACION_PROYECTO_ES.md # guion de presentación
-├── docker-compose.yml              # Kafka, Zookeeper, Mongo, Postgres, Redis, pipeline, Prometheus, Grafana
+├── docker-compose.yml              # Mongo, Postgres, Redis, pipeline, Prometheus, Grafana (Kafka = externo)
+├── docker-compose.kafka.example.yml # Opcional: Kafka+Zookeeper en Docker si no usas broker externo
 ├── pyproject.toml                  # Python >= 3.12, dependencias (uv)
 ├── core/                           # esquemas Pydantic, DB helpers, utilidades, validación compartida
 ├── pipeline/                       # consumer Kafka, Mongo, Redis, SQL, métricas
@@ -58,7 +60,7 @@ Sistema de pipeline en tiempo casi real: eventos HR desde **Kafka** → persiste
 | Validación | Pydantic v2 |
 | Aplicación | Django 6, django-unfold, django-jsonform, DRF, django-filter |
 | Ejecución local | `uv`, Python **≥ 3.12** |
-| Observabilidad | Prometheus (puerto configurable, por defecto **8000** en el pipeline), Grafana opcional en Compose |
+| Observabilidad | Prometheus (puerto configurable, por defecto **8001** en el pipeline para no chocar con Django en 8000), Grafana opcional en Compose |
 
 ---
 
@@ -103,11 +105,13 @@ git clone https://github.com/Bootcamp-IA-P6/Proyecto8_DataEngineer_Equipo2.git
 
    Si **no** defines `DATABASE_URL`, Django construye la URL por defecto a partir de `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`.
 
-5. **Kafka (ejecución del pipeline en el host)** — el broker expuesto al host en Compose es **localhost:29092**:
+5. **Kafka (broker externo)** — el `docker-compose.yml` del repo **no** levanta Kafka. Suele usarse un broker ya disponible en **localhost:29092** (u otra dirección). Para ejecutar el **pipeline en el host**:
 
    ```env
    KAFKA_BOOTSTRAP_SERVERS=localhost:29092
    ```
+
+   Para el **pipeline dentro de Docker** apuntando al mismo broker en el host, el Compose ya propone `host.docker.internal:29092` por defecto; si tu broker está en otra máquina, pon la URL completa en `KAFKA_BOOTSTRAP_SERVERS` en `.env`.
 
 6. **Tema de Kafka** — por defecto el consumer usa la variable `KAFKA_TOPIC`; si no existe, el código usa el valor por defecto **`probando`**. Puedes fijarlo explícitamente:
 
@@ -115,7 +119,9 @@ git clone https://github.com/Bootcamp-IA-P6/Proyecto8_DataEngineer_Equipo2.git
    KAFKA_TOPIC=probando
    ```
 
-7. **Métricas del pipeline** — por defecto el servidor HTTP de Prometheus escucha en el puerto **8000**. Si vas a levantar Django en el mismo máquina, usa otro puerto para métricas o para Django (ver paso 9).
+7. **Métricas del pipeline** — por defecto el exportador escucha en el puerto **8001** (`METRICS_PORT`). Django en desarrollo suele usar **8000**; si necesitas otro puerto para métricas, cambia `METRICS_PORT` y alinea `monitoring/prometheus.yml` (target `pipeline:<puerto>`).
+
+8. **Mongo con usuario root (Compose de este repo)** — si usas las credenciales por defecto del `docker-compose.yml` (`root` / `example`), define `MONGO_AUTH_SOURCE=admin` en `.env` para que el URI incluya `authSource` correcto.
 
 ### 3. Levantar la infraestructura con Docker Compose
 
@@ -125,19 +131,38 @@ Desde la **raíz** del repo:
 docker compose up -d
 ```
 
-Esto arranca, entre otros: Zookeeper, Kafka, MongoDB, PostgreSQL, Redis, el servicio **pipeline** (si está definido en el `docker-compose.yml` actual), Prometheus y Grafana.
+Esto arranca: MongoDB, PostgreSQL, Redis, servicio **pipeline**, Prometheus y Grafana. **Kafka no forma parte de este Compose**: debe existir un broker accesible (típicamente en el host en **29092** u otro host/puerto que definas en `KAFKA_BOOTSTRAP_SERVERS`).
 
-**Puertos habituales en el host:**
+El servicio **pipeline** declara `env_file: .env` en la raíz: credenciales y demás variables salen de tu `.env`. Solo se **sobrescriben** `POSTGRES_HOST`, `MONGO_HOST` y `REDIS_HOST` a los nombres de servicio Docker (`postgres`, `mongo`, `redis`). Para Kafka desde el contenedor hacia el broker en tu máquina, en `.env` usa `KAFKA_BOOTSTRAP_SERVERS=host.docker.internal:29092` (no `localhost:29092`).
+
+**Puertos habituales en el host (Compose):**
 
 | Servicio | Puerto (host) |
 |----------|----------------|
-| Kafka (PLAINTEXT_HOST) | **29092** |
 | PostgreSQL | **5432** |
 | MongoDB | **27017** |
 | Redis | **6379** |
-| Métricas del contenedor `pipeline` (si publica 8000) | **8000** |
+| Métricas del contenedor `pipeline` (`/metrics`, puerto por defecto **8001**) | **8001** |
 | Prometheus | **9090** |
 | Grafana | **3000** |
+
+#### Qué es Prometheus aquí (y por qué en :9090 “no ves datos de negocio”)
+
+- **Prometheus** es un servidor que **raspa** (pull) periódicamente el endpoint HTTP **`/metrics`** del pipeline. En `monitoring/prometheus.yml` hay **dos destinos** a propósito: `pipeline:8001` (pipeline en Docker) y `host.docker.internal:8001` (pipeline en el host con `uv run`). **Es normal que uno esté UP y el otro DOWN** según dónde ejecutes el consumer.
+- Enlaces útiles (evitan “páginas vacías” si no sabes dónde clicar):
+  - **Estado de scrape:** `http://localhost:9090/targets`
+  - **Consultas / gráfico:** `http://localhost:9090/query` — prueba `up{job="hr-pro-pipeline"}` o `sum(rate(messages_processed_total[5m]))` y **Execute**.
+- **Texto crudo** del exportador (solo con el pipeline en marcha): `http://localhost:8001/metrics`
+- Más detalle y queries de ejemplo: **`monitoring/README.md`**.
+
+#### Cómo ver Grafana
+
+- URL: **`http://localhost:3000`**
+- Usuario / contraseña por defecto en este `docker-compose.yml`: **`admin`** / **`admin`** (cámbialos en producción).
+- Tras entrar: menú **Dashboards** (icono de cuatro cuadrados) → **Browse** → abre el dashboard provisionado **«HR Insights — Pipeline»** (métricas agregadas del pipeline).
+- Alternativa: **Explore** → elige datasource **Prometheus** → escribe la misma expresión PromQL que en Prometheus (Graph).
+
+**Kafka externo:** con `env_file: .env`, el valor de `KAFKA_BOOTSTRAP_SERVERS` del `.env` llega tal cual al contenedor `pipeline`. Para un broker en el **host** en el puerto 29092, pon `KAFKA_BOOTSTRAP_SERVERS=host.docker.internal:29092` en `.env` cuando ejecutes el pipeline con este Compose. Si ejecutas el pipeline **en el host** (`uv run python -m pipeline.main`), usa `localhost:29092`. Si quieres Kafka solo en Docker para pruebas, levanta aparte `docker-compose.kafka.example.yml`.
 
 **Creación de bases de datos:**
 
@@ -182,7 +207,7 @@ Responde usuario, email y contraseña.
 
 ### 7. Ejecutar el servidor de desarrollo Django
 
-**Importante:** el pipeline suele reservar el puerto **8000** para `/metrics`. Para evitar conflicto:
+**Importante:** el pipeline usa por defecto el puerto **8001** para `/metrics` (Django puede seguir en **8000**). Si cambias el puerto:
 
 ```bash
 # desde backend/
@@ -208,23 +233,23 @@ uv run python -m pipeline.main
 Opciones útiles:
 
 ```bash
-# Sin servidor de métricas (libera el puerto 8000)
+# Sin servidor de métricas
 uv run python -m pipeline.main --no-metrics
 
 # Métricas en otro puerto
 uv run python -m pipeline.main --metrics-port 8001
 ```
 
-Asegúrate de que el **topic** exista en Kafka y coincida con `KAFKA_TOPIC` (por defecto `probando`). Creación rápida del topic (ejemplo con imagen de Kafka de Confluent ya en la red de Compose):
+Asegúrate de que el **topic** exista en Kafka y coincida con `KAFKA_TOPIC` (por defecto `probando`). Con broker en **localhost:29092** y herramientas de Confluent en el `PATH`:
 
 ```bash
-docker compose exec kafka kafka-topics --bootstrap-server kafka:9092 --create --if-not-exists --topic probando --partitions 1 --replication-factor 1
+kafka-topics --bootstrap-server localhost:29092 --create --if-not-exists --topic probando --partitions 1 --replication-factor 1
 ```
 
-Para enviar un mensaje de prueba (JSON en una línea):
+Para enviar un mensaje de prueba (JSON en una línea; mismo requisito de CLI contra tu broker externo):
 
 ```bash
-docker compose exec -T kafka kafka-console-producer --bootstrap-server kafka:9092 --topic probando <<'EOF'
+kafka-console-producer --bootstrap-server localhost:29092 --topic probando <<'EOF'
 {"passport":"AB1234567","name":"Test","last_name":"User","email":"test@example.com"}
 EOF
 ```
@@ -239,7 +264,7 @@ Desde la **raíz** del repositorio (el módulo `core/database.py` carga el `.env
 uv run python scripts/check_infra.py
 ```
 
-Deberías ver líneas tipo `PostgreSQL: OK`, `MongoDB: OK`, `Redis: OK`, `Kafka broker TCP ...: OK`, y `logs/ directory: OK`. Si falla Postgres “employees missing”, ejecuta el paso 6 (`migrate`).
+Deberías ver líneas tipo `PostgreSQL: OK`, `MongoDB: OK`, `Redis: OK`, `Kafka broker TCP ...: OK`, y `logs/ directory: OK`. Tras un `docker compose up -d` completo, la sección **Observability** intentará HTTP a `/metrics` en el puerto por defecto **8001**, Prometheus `/-/ready` (9090) y Grafana `/api/health` (3000); si no tienes esos servicios, define `SKIP_OBSERVABILITY_CHECKS=1`. Si falla Postgres “employees missing”, ejecuta el paso 6 (`migrate`).
 
 ### 11. Tests automatizados
 
@@ -255,10 +280,10 @@ Usa `DJANGO_SETTINGS_MODULE=config.settings_test` definido en `pyproject.toml` (
 
 | Síntoma | Acción |
 |---------|--------|
-| `Address already in use` en el puerto 8000 | Django en otro puerto (`runserver 8080`) o pipeline con `--metrics-port 8001` / `--no-metrics`. |
+| `Address already in use` en el puerto de métricas | Cambia `METRICS_PORT` y `monitoring/prometheus.yml` (target `pipeline:<puerto>`) o usa `--metrics-port` / `--no-metrics`. Por defecto las métricas van en **8001**. |
 | Kafka no conecta desde el host | Usar `KAFKA_BOOTSTRAP_SERVERS=localhost:29092` (no `9092` del listener interno). |
 | Django no conecta a Postgres | Comprobar `POSTGRES_HOST=localhost`, credenciales iguales que en Compose, contenedor `postgres` en ejecución. |
-| Mongo auth failed | `MONGO_USER` / `MONGO_PASSWORD` deben coincidir con `MONGO_INITDB_ROOT_*` del servicio `mongodb` en Compose. |
+| Mongo auth failed | `MONGO_USER` / `MONGO_PASSWORD` deben coincidir con `MONGO_INITDB_ROOT_*` del servicio `mongo` en Compose; con usuario **root** usa `MONGO_AUTH_SOURCE=admin`. |
 | `fullname` llega con `Dr(a).` / `Mr` en PostgreSQL | El pipeline actual canoniza `fullname`/`name`/`last_name` antes de acumular en Redis (se eliminan tratamientos iniciales por lista fija). Si ves filas antiguas con título, requieren reprocesamiento para actualizar estado procesado. |
 | Necesito reprocesar orphan manualmente | En Django Admin, usa **Orphan reprocessing** desde la navegación o desde la lista de Employees. Permite `Reprocess selected` y `Reprocess filtered`; la fuente es siempre Mongo `raw_messages` (no logs). |
 | `sex` llega como `ND` / `N/A` y no debería fallar | Política actual: esos códigos se mapean de forma determinista a `UNKNOWN` en estado procesado (`M`/`F`/`UNKNOWN`). El payload raw en Mongo no se altera. |

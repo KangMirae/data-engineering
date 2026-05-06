@@ -73,6 +73,23 @@ def get_pg_connection():
     return conn
 
 # --- MongoDB (Singleton) ---
+def mongo_uri_from_env() -> str:
+    """
+    Build MongoDB URI from ``MONGO_*`` (and optional ``MONGO_AUTH_SOURCE``).
+
+    With user+password (e.g. root user in Docker), ``authSource`` defaults to ``admin``.
+    Without credentials, uses an unauthenticated URI (typical local dev).
+    """
+    user = os.getenv("MONGO_USER")
+    password = os.getenv("MONGO_PASSWORD")
+    host = os.getenv("MONGO_HOST", "localhost")
+    port = os.getenv("MONGO_PORT", "27017")
+    if user and password:
+        auth_source = os.getenv("MONGO_AUTH_SOURCE", "admin")
+        return f"mongodb://{user}:{password}@{host}:{port}/?authSource={auth_source}"
+    return f"mongodb://{host}:{port}/"
+
+
 @with_retries
 def get_mongo_client():
     """Singleton MongoClient configured from ``MONGO_*`` environment variables."""
@@ -80,12 +97,7 @@ def get_mongo_client():
     if _mongo_client is not None:
         return _mongo_client
 
-    user = os.getenv("MONGO_USER")
-    password = os.getenv("MONGO_PASSWORD")
-    host = os.getenv("MONGO_HOST", "localhost")
-    port = os.getenv("MONGO_PORT", "27017")
-
-    uri = f"mongodb://{user}:{password}@{host}:{port}/"
+    uri = mongo_uri_from_env()
     client = MongoClient(uri, serverSelectionTimeoutMS=5000)
     client.admin.command("ping")
 

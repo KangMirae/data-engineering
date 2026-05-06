@@ -22,7 +22,17 @@
     .orp-badge.hard { background: #fff7ed; color: #c2410c; }
     .orp-code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
     .orp-empty { padding: 18px; color: #6b7280; }
-    .orp-button-secondary { background: #fff; }
+    .orp-button-secondary { background: #fff; border: 1px solid #d1d5db; color: #111827; }
+    .orp-button-secondary:hover { background: #f9fafb; }
+    .orp-btn { border: 0; border-radius: 8px; padding: 8px 12px; font-weight: 600; cursor: pointer; }
+    .orp-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+    .orp-btn-filter { background: #2563eb; color: #fff; }
+    .orp-btn-filter:hover { background: #1d4ed8; }
+    .orp-btn-selected { background: #7c3aed; color: #fff; }
+    .orp-btn-selected:hover { background: #6d28d9; }
+    .orp-btn-batch { background: #059669; color: #fff; }
+    .orp-btn-batch:hover { background: #047857; }
+    .orp-table-actions { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin: 0 0 0.7rem 0; }
     .orp-pager { display: flex; gap: 8px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
     .orp-pager .current { font-weight: 700; }
     .orp-muted { color: #6b7280; }
@@ -79,7 +89,7 @@
       </select>
     </label>
     <div class="orp-actions">
-      <button type="submit">Apply filter</button>
+      <button type="submit" class="orp-btn orp-btn-filter">Apply filter</button>
       <a class="button orp-button-secondary" href="{% url 'admin:hr_system_employee_orphan_reprocessing' %}">Reset</a>
     </div>
     </div>
@@ -97,7 +107,7 @@
     <input type="hidden" name="sort_by" value="{{ sort_by|default:'created_at' }}" />
     <input type="hidden" name="sort_dir" value="{{ sort_dir|default:'asc' }}" />
     <input type="hidden" name="page" value="{{ page }}" />
-    <button type="submit">Reprocess filtered ({{ orphan_count }})</button>
+    <button type="submit" class="orp-btn orp-btn-batch">Reprocess filtered ({{ orphan_count }})</button>
   </form>
   </div>
 
@@ -107,6 +117,10 @@
     <input type="hidden" name="sort_by" value="{{ sort_by|default:'created_at' }}" />
     <input type="hidden" name="sort_dir" value="{{ sort_dir|default:'asc' }}" />
     <input type="hidden" name="page" value="{{ page }}" />
+    <div class="orp-table-actions">
+      <div class="orp-help">Use checkboxes, then run selected-row reprocessing.</div>
+      <button type="submit" class="orp-btn orp-btn-selected">Reprocess selected</button>
+    </div>
     <div class="orp-tablewrap">
     <table class="adminlist">
       <thead>
@@ -147,9 +161,6 @@
       </tbody>
     </table>
     </div>
-    <p style="margin-top: 0.8rem;">
-      <button type="submit">Reprocess selected</button>
-    </p>
   </form>
   <div class="orp-pager">
     <span class="orp-muted">Page {{ page }} / {{ total_pages }}</span>

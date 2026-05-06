@@ -77,7 +77,7 @@ This document is the **primary handover guide** for engineers taking over the re
 | New courteous / professional prefix for `fullname` | Extend `FULLNAME_LEADING_HONORIFICS` in `core/utils.py` and document in `DataProcessingPrinciples.md` §3.6.0; do **not** apply the same list to `normalize_address` (street names). |
 | New domain | New model in `schemas.py`, wire into `validate_classified_buckets`, JSONField on `Employee` + migration + `json_schemas.py` widget schema. |
 | New Admin filter | `filters.py` + register on ViewSet if exposed on API. |
-| Observability | Extend `pipeline/processor.py` counters; update `monitoring/prometheus.yml`. |
+| Observability | Extend `pipeline/processor.py` counters; update `monitoring/prometheus.yml`; provision Grafana under `monitoring/grafana/provisioning/` and dashboards in `monitoring/grafana/dashboards/`; keep labels PII-free per `DataProcessingPrinciples.md` §19.6–19.7. |
 
 **Avoid:** fuzzy matching, merging net data by passport only, skipping Mongo raw insert, weakening sensitive-field conflict rules.
 
@@ -106,7 +106,10 @@ Loaded primarily from **repository root** `.env` (`python-dotenv` in several mod
 | `POSTGRES_*` / `DATABASE_URL` | Postgres for Django and batch writer. |
 | `MONGO_*` | MongoDB credentials and host. |
 | `REDIS_*` | Redis connection. |
-| `METRICS_PORT` / `--metrics-port` | Prometheus scrape port (default **8000** — conflicts with Django if both use 8000). |
+| `METRICS_PORT` / `--metrics-port` | Prometheus scrape port (default **8001** — avoids Django dev server on **8000**). |
+| `MONGO_AUTH_SOURCE` | Mongo auth database when using user+password (default **admin**, e.g. root user in Docker Compose). |
+| `PIPELINE_METRICS_URL` / `PROMETHEUS_READY_URL` / `GRAFANA_HEALTH_URL` | Overrides for `scripts/check_infra.py` HTTP probes (defaults: `127.0.0.1` ports 8001, 9090, 3000). |
+| `SKIP_OBSERVABILITY_CHECKS` | Set to `1` / `true` to skip optional metrics/Prometheus/Grafana HTTP checks (e.g. CI). |
 
 See `README.md` for the full operational sequence.
 
@@ -120,8 +123,9 @@ Unknown-value policy note:
 ## 7. Operational checklist (post-handover)
 
 - [ ] Confirm unique Mongo index on `(topic, partition, offset)` exists in target environment.
-- [ ] Run `scripts/check_infra.py` after deploy.
-- [ ] Confirm Prometheus scrapes the pipeline metrics port documented in `monitoring/prometheus.yml`.
+- [ ] Run `scripts/check_infra.py` after deploy (optionally with full stack so HTTP probes to `/metrics`, Prometheus, and Grafana succeed).
+- [ ] Confirm Prometheus scrapes the pipeline metrics port documented in `monitoring/prometheus.yml` (Compose: target `pipeline:8001`, aligned with `METRICS_PORT`).
+- [ ] Confirm Grafana loads the bundled datasource and dashboard from `monitoring/grafana/provisioning/`.
 - [ ] Run full `pytest` in CI on every change to `pipeline/` or `core/`.
 - [ ] Validate Django Admin orphan reprocessing (`Reprocess selected` / `Reprocess filtered`) works for staff users and increments `retry_count`.
 - [ ] Validate orphan reprocessing sorting (`created_at`, `retry_count`, `domain`, `orphan_reason`, `orphan_type`) and pagination keep filter context across navigation/actions.
