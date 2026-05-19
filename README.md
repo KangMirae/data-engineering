@@ -28,9 +28,9 @@ Sistema de pipeline en tiempo casi real: eventos HR desde **Kafka** → persiste
 ├── README.md
 ├── docs/
 │   ├── ARQUITECTURA_SOLUCION.md    # decisiones técnicas (español)
+│   ├── DATA_FLOW_BY_SCENARIO.md    # flujos por situación
 │   ├── DEVELOPER_HANDOVER.md       # handover / mantenimiento (inglés)
-│   ├── PROYECTO_TREE_MAP.md        # árbol detallado del proyecto
-│   └── PRESENTACION_PROYECTO_ES.md # guion de presentación
+│   └── PROYECTO_TREE_MAP.md        # árbol detallado del proyecto
 ├── docker-compose.yml              # Mongo, Postgres, Redis, pipeline, Prometheus, Grafana (Kafka = externo)
 ├── docker-compose.kafka.example.yml # Opcional: Kafka+Zookeeper en Docker si no usas broker externo
 ├── pyproject.toml                  # Python >= 3.12, dependencias (uv)
