@@ -8,7 +8,6 @@ Sistema de pipeline en tiempo casi real: eventos HR desde **Kafka** → persiste
 | [docs/ARQUITECTURA_SOLUCION.md](docs/ARQUITECTURA_SOLUCION.md) | **Arquitectura y decisiones de diseño** (profundidad tipo “solución”, útil para presentaciones). |
 | [docs/DEVELOPER_HANDOVER.md](docs/DEVELOPER_HANDOVER.md) | **Entrega a desarrolladores (inglés)**: mapa del código, flujos, extensiones, tests. |
 | [docs/PROYECTO_TREE_MAP.md](docs/PROYECTO_TREE_MAP.md) | **Mapa detallado del repositorio**: árbol y rol de cada carpeta/archivo clave para onboarding. |
-| [docs/PRESENTACION_PROYECTO_ES.md](docs/PRESENTACION_PROYECTO_ES.md) | **Guion de presentación** en español (slides + notas de presentador + diagramas Mermaid). |
 | [docs/DATA_FLOW_BY_SCENARIO.md](docs/DATA_FLOW_BY_SCENARIO.md) | **Flujos por situación** (Kafka→Mongo→Redis→Postgres) con funciones y archivos de referencia. |
 
 ---

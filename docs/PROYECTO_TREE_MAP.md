@@ -82,10 +82,6 @@ Documentación funcional/arquitectónica para operación, handover y presentaci�
   - puntos de extensión,
   - checklist operativo.
 
-### `docs/PRESENTACION_PROYECTO_ES.md`
-
-- Guion de presentación (slides, bullets y notas de speaker).
-- Recomendado para demo técnica y defensa de decisiones de diseño.
 
 ### `docs/DATA_FLOW_BY_SCENARIO.md`
 
